@@ -6,25 +6,18 @@
 IPCam ← UART → Windows Server（COM3）← TCP / 既有 SSH Tunnel → Client / Codex
 ```
 
-僅三個核心檔案：`server.py` 管 UART、命令鎖與 Log；`client.py` 提供 exec、monitor、status、interrupt 與 terminal；`protocol.py` 處理 NDJSON 與 Shell Marker。Windows Server 使用 pyserial，Client 僅使用 Python 標準函式庫，也可在 Windows 執行。
+Client、Server 和 Gateway 都使用 Go。Win11 的命令列 Server 與圖形 Gateway 共用 COM、命令鎖、NDJSON 和 UART Log。使用預先編譯的執行檔即可啟動。Win11 工位需要對應的 USB-UART 驅動程式。
 
 ## 工廠 Win11 Go 免安裝包
 
 使用 [Go 工廠版 Gateway](factory-go/README.md) 的配置方式準備工位資料夾。PE 接上 USB-UART 並雙擊 `Start-Gateway.exe`，即可在 Win11 選 COM 埠、啟動 Gateway 並建立 SSH 反向轉送。
 
-## Windows Python Server 啟動方式
+## Windows 11 命令列 Server
 
-需要 Python 3.10 以上。首次安裝，在專案目錄執行：
-
-```powershell
-py -3.14 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e ".[server]"
-```
-
-啟動 Server：
+在執行檔所在的資料夾開啟 PowerShell，啟動 Server：
 
 ```powershell
-.\.venv\Scripts\python.exe server.py
+.\uart-server.exe
 ```
 
 預設獨占 **COM3、115200、8N1、無 flow control**，TCP 僅監聽 **127.0.0.1:18081**，Shell 換行使用 **CR**。DTR／RTS 設為 false；硬體／驅動在開啟 COM 時仍可能影響控制線。COM 被占用時直接報錯退出。
@@ -32,38 +25,23 @@ py -3.14 -m venv .venv
 改用 COM4：
 
 ```powershell
-.\.venv\Scripts\python.exe server.py --serial COM4
+.\uart-server.exe --serial COM4
 ```
 
-一個 Server 只開一個 COM，兩個 COM 的驗證依序進行。`--newline` 可選 `cr`、`lf`、`crlf`。Server 不會自動送出 CR、登入、探測或 Ctrl+C。
+一個 Server 只開一個 COM，可用 `--host`、`--port`、`--serial`、`--baud`、`--newline`、`--log` 設定。`--newline` 可選 `cr`、`lf`、`crlf`。Server 不會自動送出 CR、登入、探測或 Ctrl+C。在 Server 視窗按 Ctrl+C 可關閉 Server 並釋放 COM。使用同一個 COM 或同一個 TCP 埠時，請只啟動 Server 或 Gateway 其中一個。
 
-另開 PowerShell 執行 Client：
+## Ubuntu Server 16.04／22.04 Client
 
-```powershell
-.\.venv\Scripts\uart-client.exe status
-.\.venv\Scripts\uart-client.exe exec "uname -a"
-.\.venv\Scripts\uart-client.exe monitor
-.\.venv\Scripts\uart-client.exe interrupt
-.\.venv\Scripts\uart-client.exe terminal
-```
+同一 CPU 架構可共用一個執行檔。x86-64 使用 amd64，ARM64 使用 arm64。
 
-也可直接使用 `.\.venv\Scripts\python.exe client.py ...`，不需要啟用虛擬環境。
-
-## Go Client（Ubuntu 16.04／22.04／26.04）
-
-Client 現在提供 Go 版本，Server 與 TCP 協定保持不變。目標機不需要 Go、Python 或 pip。
-同一 CPU 架構共用一個執行檔；x86-64 使用 amd64，ARM64 使用 arm64。
-Python `client.py` 暫保留作為相容參考與既有測試使用。
-
-在有 Go 1.23 以上的開發機建置（依賴版本由 go.mod／go.sum 固定）：
+在有 Go 1.26 以上的開發機建置三個程式（依賴版本由各模組的 go.mod／go.sum 固定）：
 
 ```powershell
 ./scripts/build-client.ps1
+./scripts/build-factory-go.ps1
 ```
 
-Linux 開發機也可使用 `sh scripts/build-client.sh`。使用純 Go 依賴與 `CGO_ENABLED=0`，
-Linux 發行檔不依賴目標機的 glibc；amd64 使用 v1 CPU 基準。
-產物在 `dist/uart-client-linux-amd64`、`dist/uart-client-linux-arm64`；PowerShell 腳本另產生 Windows exe。
+Linux 開發機可用 `sh scripts/build-client.sh` 編譯 client。Linux 產物為 `dist/uart-client-linux-amd64`、`dist/uart-client-linux-arm64`，以 `CGO_ENABLED=0` 靜態連結，amd64 使用 v1 CPU 基準。PowerShell 腳本也會編譯 Windows client，並將 Windows server、工廠 gateway 與設定範本輸出至 `dist/uart-gateway-go-win11-x64`。
 
 複製對應執行檔到 Linux 後：
 
@@ -79,15 +57,6 @@ uart-client monitor
 uart-client terminal
 ```
 
-`--host`／`--port` 仍放在子指令前，既有五個子指令、退出碼、cwd 握手與不重送行為保持一致。
-Windows 可使用 `dist/uart-client-windows-amd64.exe` 取代下文 Python client 範例。
-Server 安裝與啟動仍使用原本 Python 指令。
-
-驗證：`go test ./...`、`go vet ./...`；建置後用 `python -m unittest discover -s tests`
-執行既有回歸與 Go CLI 對 Python server 的 Fake UART／真 TCP 整合測試。
-Ubuntu 三版本仍需在實際目標環境驗證，尤其是 terminal 的鍵盤、控制字元與終端還原；
-跨平台編譯成功不代表已完成各版本實機測試。
-
 ### 既有 SSH Reverse Tunnel
 
 沿用既有 Tunnel，確保 Linux 的 `127.0.0.1:18081` 轉送至 Windows 的 `127.0.0.1:18081`。若從 Windows 手動建立，參考：
@@ -96,7 +65,7 @@ Ubuntu 三版本仍需在實際目標環境驗證，尤其是 terminal 的鍵盤
 ssh -N -o ExitOnForwardFailure=yes -R 127.0.0.1:18081:127.0.0.1:18081 user@linux-host
 ```
 
-程式不管理 SSH。若 Linux 的本機轉送埠不同，改用：
+`uart-server.exe` 可沿用外部 SSH。`Start-Gateway.exe` 可在 `config.json` 設定內建 SSH 反向轉送。若 Linux 的本機轉送埠不同，改用：
 
 ```bash
 uart-client --host 127.0.0.1 --port 18082 status
@@ -123,9 +92,9 @@ Server 使用隨機 128-bit ID 的開始／結束 Marker，結束標記帶 Exit 
 使用 `--cwd` 明確指定本次 exec 的 **IPCam 工作目錄**：
 
 ```powershell
-.\.venv\Scripts\uart-client.exe exec --cwd /mnt/flash2/patch "pwd"
-.\.venv\Scripts\uart-client.exe exec --cwd /mnt/flash2/patch "ls"
-.\.venv\Scripts\uart-client.exe exec --cwd "/tmp/path with spaces" "ls"
+.\uart-client.exe exec --cwd /mnt/flash2/patch "pwd"
+.\uart-client.exe exec --cwd /mnt/flash2/patch "ls"
+.\uart-client.exe exec --cwd "/tmp/path with spaces" "ls"
 ```
 
 路徑由 Server 安全處理引號，作為字面值，不展開 `$變數`、`~` 或 Shell 語法；含空白、單引號及以 `-` 開頭的路徑均支援，空路徑與控制字元會拒絕。絕對路徑從 IPCam 根目錄計算，相對路徑從原登入 Shell 的目錄計算，且不受 CDPATH 搜尋影響。
@@ -199,7 +168,7 @@ apply_patch_after  display.sh
 
 `[cwd=…]` 是 Monitor 的顯示說明，不會作為 UART 指令送出；未指定 cwd 時不加標記。只更新此顯示方式時，重新開啟 Monitor 即可。
 
-在 Monitor 視窗按 **Ctrl+C 會結束本機 Monitor 並回到 PowerShell／Shell**，不送出遠端中斷；要中斷 IPCam 命令請另用 `uart-client interrupt`。沒有 RX、或 NDJSON 只收到一部分時，也能停止 Monitor。讀取每 0.1 秒返回檢查中斷訊號，不以重新連線或丟棄半筆訊息處理等待。
+在 Monitor 視窗按 **Ctrl+C 會結束本機 Monitor 並回到 PowerShell／Shell**，不送出遠端中斷；要中斷 IPCam 命令請另用 `uart-client interrupt`。Client 在收到中斷時關閉 TCP 連線，即使沒有 RX 或只收到半筆 NDJSON 也能退出。
 
 過濾依目前命令的唯一 ID 判斷，支援折行 Echo、跨 RX 區塊的 Marker、連續 exec 與命令執行途中才加入 Monitor。只有收到匹配的開始 Marker 後才顯示命令輸出；開始之前的 Echo／資料暫不顯示。未執行 Gateway 命令時，RX 直接顯示；命令輸出的顏色、游標、CR／LF、二進位 bytes 及其他 ID 的類似 Marker 內容保留。完整模式與 `--json` 保留原始 Echo 與框架供查驗，Server Log 與 exec 的完成判讀不受顯示過濾影響。
 
@@ -209,9 +178,9 @@ Windows Console 在監控期間啟用 ANSI／VT，離開時還原設定。UART �
 
 ```text
 [22:18:19.123] TX  （送出的 Shell 命令包裝）
-[22:18:19.124] TX_RESULT  id="..." accepted_bytes=300
+[22:18:19.124] TX_RESULT  {"accepted_bytes":300,"id":"...","type":"tx_result",...}
 [22:18:19.150] RX  Linux IPCam ...
-[22:18:19.153] DONE  id="..." exit_code=0
+[22:18:19.153] DONE  {"exit_code":0,"id":"...","type":"completed",...}
 ```
 
 TX 顯示實際送出的完整包裝，interrupt 顯示為 `Ctrl+C (0x03)`。RX 以每個邏輯行第一筆資料的時間加前綴，不會因 UART 分段重複插入時間；Prompt 不必等到換行就會顯示。若 TX／狀態事件插入尚未結束的 RX 行，會先分行，再顯示事件，後續 RX 另起一行。
@@ -227,7 +196,7 @@ Monitor 不能寫 UART，也不能在同一連線改成 exec、interrupt 或 ter
 先重新啟動新版 Server，再於 PowerShell 執行：
 
 ```powershell
-.\.venv\Scripts\uart-client.exe terminal
+.\uart-client.exe terminal
 ```
 
 Linux 使用 `uart-client terminal`。需要真正的互動終端，不接受 stdin／stdout 管線；純接收或導出資料請使用 monitor。若畫面沒有提示符，可自行按 Enter；程式不會自動送探測指令。
@@ -246,8 +215,8 @@ terminal 內的 `cd` 直接改變登入 Shell 的目錄，會保留至後續互�
 離開或斷線後，Server 保留 `shell=uncertain` 並阻擋新的 exec。確認設備已登入 Shell、前景命令已結束後，明確執行：
 
 ```powershell
-.\.venv\Scripts\uart-client.exe terminal --shell-ready
-.\.venv\Scripts\uart-client.exe exec "pwd"
+.\uart-client.exe terminal --shell-ready
+.\uart-client.exe exec "pwd"
 ```
 
 `--shell-ready` 是人工對目前狀態的確認，不進入終端、不探測或寫 UART；它恢復 exec 與正常 Log，不還原未知舊命令的 Exit Code。若尚未確定設備狀態，先重新進入 terminal 查看／恢復。Server 不會因看到 Prompt 或離開終端就自動確認。
@@ -277,8 +246,8 @@ uart-client status
 ### interrupt：送 Ctrl+C 到 IPCam
 
 ```powershell
-.\.venv\Scripts\uart-client.exe interrupt
-.\.venv\Scripts\uart-client.exe status
+.\uart-client.exe interrupt
+.\uart-client.exe status
 ```
 
 Linux 對應使用 `uart-client interrupt`。若 exec 正在等待，請另開終端送出；在 Monitor 或 exec 視窗按鍵盤 Ctrl+C 仍只停止本機 Client，不會自動傳到 IPCam。
@@ -325,7 +294,7 @@ terminal 先回覆 `{"type":"terminal","id":"...","newline":"cr","log_redacted":
 
 預設 Log 為 `logs/uart.ndjson`，每檔約 5 MiB，保留三份輪替備份。記錄 UTC 時間、遞增序號、方向及 Base64 原始資料；`tx` 是送出嘗試，`tx_result.accepted_bytes` 才是 Driver 回報接受量，兩者都不能代替 Shell 完成標記。寫入例外可能無法得知接受了多少 bytes，一律結果不明。
 
-可用 `--log 路徑` 調整。Log 寫入失敗會反映於 status 的 `log_error`，UART 接收仍繼續，但紀錄不再視為完整。Log 可能包含命令、輸出與機密；`logs/`、`.venv/` 不納入 Git。
+可用 `--log 路徑` 調整。Log 寫入失敗會反映於 status 的 `log_error`，UART 接收仍繼續，但紀錄不再視為完整。Log 可能包含命令、輸出與機密；`logs/` 不納入 Git。
 
 互動終端及其未確認恢復期間為例外：TX／RX 日誌內容會隱去，不是完整原始擷取；狀態以 `log_redacted` 明示。
 
@@ -333,11 +302,11 @@ terminal 先回覆 `{"type":"terminal","id":"...","newline":"cr","log_redacted":
 
 UART 收到第一個 byte 後，立即再讀取當時已在 Driver Buffer 的資料，合為一筆 RX；每筆最多 4096 bytes。不等待湊滿、不增加 sleep，也不改變 bytes 順序。若第二次讀取失敗，第一次已收到的 bytes 仍先送入 Log、Monitor 與 Marker 解析，再回報 UART 錯誤。
 
-Monitor 每次 TCP recv 後，立即處理其中所有完整 NDJSON 訊息，集中寫入畫面並 flush 一次。三種顯示模式均保留事件順序與原有內容；只有半筆訊息時保留解析緩衝，已完整的 Prompt 不等待下一次資料。若後續訊息損壞，先交付前面合法的事件，再報錯。
+Monitor 集中處理 TCP 讀取緩衝中已完整的 NDJSON 訊息，再輸出畫面。三種顯示模式均保留事件順序；只有半筆訊息時保留解析緩衝，已完整的 Prompt 不等待下一次資料。若後續訊息損壞，先交付前面合法的事件，再報錯。
 
 這些調整降低 JSON、Log、TCP 與畫面更新的次數。Log 仍按每筆事件同步保存，沒有新增背景 Writer、認證流程或套件；Baud Rate、TCP 設定與 Marker 完成判讀保持原有行為。UART 115200 8N1 的理論上限仍是每方向 11520 bytes/s。
 
-2026-11-14 在 Windows 11 以相同模擬資料比較優化前後：
+2026-11-14 在 Windows 11 以當時的實作比較優化前後：
 
 | 項目 | 優化前 | 優化後 |
 | --- | --- | --- |
@@ -350,35 +319,22 @@ Monitor 每次 TCP recv 後，立即處理其中所有完整 NDJSON 訊息，集
 
 ## 測試
 
-不碰實體 UART 的基本測試：
+在專案根目錄執行 Go client 與共用 UART 核心的測試。
 
-```powershell
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```sh
+go test ./...
+go vet ./...
+sh scripts/build-client.sh
+(cd factory-go && UART_CLIENT_BIN=../dist/uart-client-linux-amd64 go test ./... && go vet ./...)
 ```
 
-Fake Serial＋真 TCP，涵蓋 TX/RX、Echo、分段／錯誤 Marker、Exit Code、二進位與大量輸出、Timeout、斷線、命令鎖、Monitor 唯讀／溢位、UART 讀取／部分寫入錯誤、慢速 TX 時持續 RX、Log 故障及 CLI 行為。
+Windows 可先用 `./scripts/build-client.ps1`，再於 `factory-go` 目錄將 `UART_CLIENT_BIN` 設為 `../dist/uart-client-windows-amd64.exe`。Fake UART 整合測試以真實 TCP 驗證命令、Monitor、手動 Shell 恢復、逾時後遲到完成，以及 SSH 反向轉送。CI 也會在 Ubuntu 容器執行 Linux client。
 
-中斷測試另涵蓋一次性 `0x03`、Monitor 不能發送中斷、無追蹤命令時的中斷、逾時後中斷、請求斷線不重送、寫入失敗、慢速中斷期間 TX 互斥及 RX 持續接收。Monitor 測試涵蓋精簡模式的原始指令顯示、Echo／Marker 過濾與原始輸出保留、折行與逐 byte 分段、中途加入／重連、完整模式每行單一時間、分段 UTF-8／ANSI、即時 Prompt、控制碼文字化、命令事件與 JSON 互斥參數；另驗證三種模式在沒有 RX、以及 NDJSON 訊息未收完整時收到 Ctrl+C 都會退出且不寫 UART。效能調整另測試 RX 合併、4096-byte 上限、第二次讀取失敗不遺失已收到的 bytes、單 byte 即時交付、NDJSON 分批／錯誤／大小上限，以及三種模式減少 flush 後的輸出完整性。cwd 測試涵蓋路徑引號、CDPATH、目錄不存在不執行命令、當次作用域、CLI／協定／狀態與錯誤請求不寫 UART，另確認舊 Server 不支援 cwd 時不送 exec，以及功能檢查與命令共用同一連線。自動測試共 77 項通過；實際 POSIX Shell 測試需要 sh，Windows 會自動使用可用的 Git for Windows sh，沒有 sh 時會明確略過相關測試。先前也已在 Windows 主控台實際送出 Ctrl+C 確認 Monitor 返回退出碼 130。
-
-以下實機測試會向指定 COM 寫入固定測試命令；需先關閉占用 COM／TCP 埠的 Server，並確認 IPCam 已登入可用 Shell：
+COM 實機測試請在 Win11 的 `factory-go` 目錄執行。請確認 IPCam 已登入 POSIX Shell，並釋放指定的 COM 與 TCP 埠。測試會依序打開指定 COM，實際向設備送出測試命令。
 
 ```powershell
-.\.venv\Scripts\python.exe tests/hardware_smoke.py --ports COM3 COM4
-.\.venv\Scripts\python.exe tests/hardware_smoke.py --ports COM3 COM4 --interrupt
-.\.venv\Scripts\python.exe tests/hardware_smoke.py --ports COM4 --tcp-port 18082 --interrupt --test-cwd
-.\.venv\Scripts\python.exe tests/hardware_smoke.py --ports COM4 --tcp-port 18082 --interrupt --test-cwd --test-terminal
+go test -tags hardware -run '^TestHardwareSmoke$' -count=1 -v -args -ports COM3,COM4
+go test -tags hardware -run '^TestHardwareSmoke$' -count=1 -v -args -ports COM4 -tcp-port 18082 -interrupt -test-cwd -test-terminal
 ```
 
-2026-11-13 在 Windows 11 完成：18 項自動測試通過，包含 Monitor 分段 ANSI／UTF-8、游標與換行 bytes 的完整性；另以 Windows 真實主控台確認顏色、中文分段與 CR 覆寫可正常顯示。COM3、COM4 依序使用 `127.0.0.1:18081`，均通過 COM 獨占、`uname -a`、stderr／Exit Code 7、引號、無結尾換行、二進位 bytes、Timeout 後 busy／遲到完成、Client 斷線後遲到完成，以及 Monitor TX/RX。每輪每個 COM 恰有 6 次 TX，沒有重送。實機測試程序已關閉，COM 已釋放；實機摘要與原始 Log 位於忽略 Git 的 `logs/`。
-
-Linux、SSH Tunnel、USB 拔插本輪未驗證。最小版本建立於原本只有 README 的 `min` 分支；舊版 `work` 分支保留，沒有合併舊的 TUI、多 UART、Token／Lease、Go Client 或 SSH 安裝流程。
-
-同日新增 interrupt 實機驗證：COM3 原本手動執行的時間迴圈，以一次 `0x03` 中斷並觀察到 `^C`／Shell 提示符。COM3、COM4 再依序通過執行中／Timeout 後中斷 `sleep 5`，兩種情況都收到原命令的完成 Marker、Exit Code 130，且後續 exec 成功。啟用 `--interrupt` 的每輪每個 COM 共 11 筆 TX，包含兩次單 byte 的 `0x03`，沒有自動重送。實機測試程序已關閉，COM 已釋放。
-
-2026-11-14 效能調整後，COM3、COM4 均再次通過上述完整實機測試，包含二進位輸出、Exit Code 7、Timeout、Client 斷線、Monitor 與中斷後 Exit Code 130／再次 exec。每個 COM 仍恰有 11 筆 TX，沒有重送；測試程序已關閉、COM 已釋放。Linux 與 SSH Tunnel 本次仍未驗證。
-
-同日新增 cwd 驗證：56 項自動測試通過（含 Windows 上的實際 Git sh，無略過），並以獨立測試 Server 在 COM4／127.0.0.1:18082 通過完整實機測試。包含 `--cwd /tmp` 的 pwd、無效目錄不執行整條命令、下一次 exec 維持原目錄，以及帶 cwd 的 sleep 可被 Ctrl+C 中斷並取得 Exit Code 130。此輪共 15 筆 TX，沒有重送；測試 Server 已關閉、COM4 已釋放，使用者原 Server 未停止。
-
-後續處理 cwd 未生效的回報：實際連線的舊 Server 啟動時間早於 cwd 實作，回覆缺少 cwd 欄位。新增同連線功能確認並通過 58 項測試後，以暫時的新 Server 在 COM3 驗證 `--cwd /mnt/flash2/patch pwd` 正確回覆 `/mnt/flash2/patch`；同目錄 ls 顯示 `apply_patch_after`、`display.sh`，未指定 cwd 的下一次 pwd 仍回覆原目錄 `/mnt/ramdisk`。暫時測試 Server 已關閉，COM3 已釋放。
-
-2026-11-14 新增 terminal：自動測試包含獨占、Monitor 唯讀、模擬開機／登入／密碼、不記錄 TX／RX 內容、原始 Ctrl+C、當次輸入確認、斷線／逾時不重送、部分寫入／RX 溢位拒絕繼續寫入、未知 exec 的人工接手，以及離開後明確 shell-ready。Windows 真實主控台已驗證中文、方向鍵、退格、Enter、Ctrl+C 傳出 0x03、Ctrl+] 返回，以及輸入／輸出模式還原。COM4／18082 實機通過 raw pwd、互動 cd 持續生效、Ctrl+C 中斷 sleep、還原原工作目錄及明確恢復 exec，共 25 筆 TX，沒有重送；測試 Server 已關閉並釋放 COM4。實機沒有 reboot 或重新登入，開機與帳密流程以 Fake UART 驗證；Linux 原生終端與 SSH 本輪未測。
+每輪紀錄放在 `factory-go/logs/hardware-COMx-*/uart.ndjson`。選用 `-test-terminal` 時，測試等待 IPCam 的 ` # ` 提示符，並驗證回到原始工作目錄。

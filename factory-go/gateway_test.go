@@ -1,4 +1,4 @@
-package main
+package factory
 
 import (
 	"bufio"
@@ -24,6 +24,7 @@ import (
 
 type fakeUART struct {
 	rx, tx chan []byte
+	fault  chan error
 	done   chan struct{}
 }
 
@@ -31,6 +32,8 @@ func (p *fakeUART) Read(b []byte) (int, error) {
 	select {
 	case incoming := <-p.rx:
 		return copy(b, incoming), nil
+	case err := <-p.fault:
+		return 0, err
 	case <-p.done:
 		return 0, io.EOF
 	}
@@ -59,7 +62,8 @@ func testListener(t *testing.T) net.Listener {
 
 func testGateway(t *testing.T) (*gateway, *fakeUART) {
 	t.Helper()
-	uart := &fakeUART{rx: make(chan []byte, 32), tx: make(chan []byte, 32), done: make(chan struct{})}
+	uart := &fakeUART{rx: make(chan []byte, 32), tx: make(chan []byte, 32),
+		fault: make(chan error, 1), done: make(chan struct{})}
 	log, err := openLog(filepath.Join(t.TempDir(), "logs", "uart.ndjson"))
 	if err != nil {
 		t.Fatal(err)

@@ -1,4 +1,4 @@
-name: Go client
+name: Go UART client, server and gateway
 on: [push, pull_request]
 jobs:
   linux:
@@ -11,20 +11,43 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
       - run: sh scripts/build-client.sh
+      - run: go vet ./...
+        working-directory: factory-go
+      - run: go test ./...
+        working-directory: factory-go
+        env:
+          UART_CLIENT_BIN: ${{ github.workspace }}/dist/uart-client-linux-amd64
       - run: CGO_ENABLED=0 go test -c -o dist/client-tests ./cmd/uart-client
+      - run: CGO_ENABLED=0 go test -c -o ../dist/factory-tests .
+        working-directory: factory-go
       - name: Ubuntu userspace compatibility
         run: |
           for version in 16.04 22.04 26.04; do
-            docker run --rm -v "$PWD/dist:/client:ro" "ubuntu:$version" /client/uart-client-linux-amd64 --help
-            docker run --rm -v "$PWD/dist:/client:ro" "ubuntu:$version" /client/client-tests -test.v -test.timeout=30s
+            docker run --rm --network none -v "$PWD/dist:/client:ro" "ubuntu:$version" /client/uart-client-linux-amd64 --help
+            docker run --rm --network none -v "$PWD/dist:/client:ro" "ubuntu:$version" /client/client-tests -test.v -test.timeout=30s
+            docker run --rm --network none -v "$PWD/dist:/client:ro" -e UART_CLIENT_BIN=/client/uart-client-linux-amd64 "ubuntu:$version" /client/factory-tests -test.v -test.timeout=30s
           done
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: python -m unittest discover -s tests
-        env:
-          UART_CLIENT_BIN: dist/uart-client-linux-amd64
       - uses: actions/upload-artifact@v4
         with:
           name: uart-client-linux
           path: dist/uart-client-linux-*
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+      - run: ./scripts/build-client.ps1
+      - run: ./scripts/build-factory-go.ps1
+      - run: ./dist/uart-gateway-go-win11-x64/uart-server.exe --help
+      - run: go vet -tags hardware ./...
+        working-directory: factory-go
+      - run: go test ./...
+        working-directory: factory-go
+        env:
+          UART_CLIENT_BIN: ${{ github.workspace }}/dist/uart-client-windows-amd64.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uart-gateway-go-win11-x64
+          path: dist/uart-gateway-go-win11-x64/

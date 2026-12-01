@@ -1,9 +1,8 @@
-package main
+package factory
 
 import (
 	"context"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -211,24 +210,12 @@ func (w *stationWindow) onUpdate() {
 }
 
 func runStation(ctx context.Context, base string, settings config, port string, retry <-chan struct{}, report func(string, string)) {
-	listener, err := net.Listen("tcp4", localAddress)
+	g, err := openGateway(localAddress, filepath.Join(base, "logs", "uart.ndjson"), port,
+		settings.UART.Baud, settings.UART.Newline, openUART)
 	if err != nil {
-		report("uart", "Gateway 本機埠啟用失敗 · "+err.Error())
+		report("uart", err.Error())
 		return
 	}
-	defer listener.Close()
-	log, err := openLog(filepath.Join(base, "logs", "uart.ndjson"))
-	if err != nil {
-		report("uart", "無法寫入 UART 紀錄 · "+err.Error())
-		return
-	}
-	uart, err := openUART(port, settings.UART.Baud)
-	if err != nil {
-		log.close()
-		report("uart", fmt.Sprintf("無法開啟 %s。請確認轉接器已接上且未被占用。\n%v", port, err))
-		return
-	}
-	g := startGateway(uart, listener, log, port, settings.UART.Baud, settings.UART.Newline)
 	defer g.close()
 	report("uart", fmt.Sprintf("%s 已開啟 · %d 8N1", port, settings.UART.Baud))
 	var tunnel sync.WaitGroup
@@ -313,7 +300,8 @@ func windowProc(hwnd win.HWND, message uint32, wParam, lParam uintptr) uintptr {
 	return win.DefWindowProc(hwnd, message, wParam, lParam)
 }
 
-func main() {
+// RunGateway runs the Windows factory station window until it closes.
+func RunGateway() {
 	runtime.LockOSThread()
 	path, err := os.Executable()
 	if err != nil {

@@ -1,7 +1,9 @@
-package main
+package factory
 
 import (
+	"context"
 	"fmt"
+	"io"
 	"os"
 	"runtime"
 	"slices"
@@ -57,7 +59,12 @@ type windowsUART struct {
 	stopped bool
 }
 
-func openUART(name string, baud int) (*windowsUART, error) {
+// RunServer runs the Windows console server until ctx is cancelled.
+func RunServer(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	return runServer(ctx, args, stdout, stderr, openUART)
+}
+
+func openUART(name string, baud int) (io.ReadWriteCloser, error) {
 	if !comName.MatchString(name) {
 		return nil, fmt.Errorf("無效 COM 埠 %q", name)
 	}
@@ -122,7 +129,29 @@ func (p *windowsUART) transfer(data []byte, write bool) (int, error) {
 	return int(count), err
 }
 
-func (p *windowsUART) Read(data []byte) (int, error)  { return p.transfer(data, false) }
+func (p *windowsUART) Read(data []byte) (int, error) {
+	n, err := p.transfer(data, false)
+	if err != nil || n == 0 || n == len(data) {
+		return n, err
+	}
+	// 取走首筆讀取期間已進入驅動程式的資料，每次最多填滿呼叫端緩衝區。
+	var status windows.ComStat
+	var faults uint32
+	p.mu.Lock()
+	if p.stopped {
+		p.mu.Unlock()
+		return n, os.ErrClosed
+	}
+	err = windows.ClearCommError(p.handle, &faults, &status)
+	p.mu.Unlock()
+	if err != nil || status.CBInQue == 0 {
+		return n, err
+	}
+	end := n + int(min(uint32(len(data)-n), status.CBInQue))
+	more, err := p.transfer(data[n:end], false)
+	return n + more, err
+}
+
 func (p *windowsUART) Write(data []byte) (int, error) { return p.transfer(data, true) }
 
 func (p *windowsUART) Close() error {

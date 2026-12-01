@@ -1,4 +1,4 @@
-package main
+package factory
 
 import (
 	"encoding/json"
@@ -63,7 +63,7 @@ func loadConfig(path string) (config, error) {
 	if uart.Port != "" && uart.USBSerial != "" {
 		return settings, errors.New("uart.port 與 uart.usb_serial_number 請擇一")
 	}
-	if _, ok := endings[uart.Newline]; uart.Baud <= 0 || uart.Baud > 1<<31-1 || !ok {
+	if !validUARTSettings(uart.Baud, uart.Newline) {
 		return settings, errors.New("UART 速率須為正整數，newline 可填 cr、lf 或 crlf")
 	}
 	ssh := &settings.SSH
@@ -86,6 +86,11 @@ func loadConfig(path string) (config, error) {
 		}
 	}
 	return settings, nil
+}
+
+func validUARTSettings(baud int, newline string) bool {
+	_, validNewline := endings[newline]
+	return baud > 0 && baud <= 1<<31-1 && validNewline
 }
 
 type portInfo struct {

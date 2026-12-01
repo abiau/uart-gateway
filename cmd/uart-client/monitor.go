@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"regexp"
 	"strconv"
@@ -154,6 +155,7 @@ func (c *compact) command(m message, started bool) ([]byte, error) {
 }
 
 type full struct {
+	output   io.Writer
 	line, cr bool
 	escape   string
 	stamp    string
@@ -164,10 +166,10 @@ var sgr = regexp.MustCompile("^\x1b\\[[0-9;:]*m$")
 
 func (f *full) text(s string) {
 	if !f.line {
-		fmt.Printf("[%s] RX  ", f.stamp)
+		fmt.Fprintf(f.output, "[%s] RX  ", f.stamp)
 		f.line = true
 	}
-	fmt.Print(s)
+	fmt.Fprint(f.output, s)
 	if s == "\n" {
 		f.line = false
 	}
@@ -244,7 +246,7 @@ func (f *full) event(m message) error {
 		return nil
 	}
 	if f.line {
-		fmt.Println()
+		fmt.Fprintln(f.output)
 		f.line = false
 	}
 	label := strings.ToUpper(kind)
@@ -268,7 +270,7 @@ func (f *full) event(m message) error {
 		b, _ := json.Marshal(m)
 		text = string(b)
 	}
-	fmt.Printf("[%s] %s  %s\n", stamp, label, text)
+	fmt.Fprintf(f.output, "[%s] %s  %s\n", stamp, label, text)
 	return nil
 }
 func (f *full) finish() {
@@ -280,17 +282,25 @@ func (f *full) finish() {
 		f.text("<CR>")
 	}
 	if f.line {
-		fmt.Println()
+		fmt.Fprintln(f.output)
 	}
 }
 func monitor(r *bufio.Reader, o options) (int, error) {
+	return renderMonitor(r, o, os.Stdout, os.Stderr)
+}
+
+func renderMonitor(r *bufio.Reader, o options, output, diagnostics io.Writer) (code int, err error) {
+	writer := bufio.NewWriterSize(output, 64<<10)
 	c := &compact{}
-	f := &full{}
+	f := &full{output: writer}
 	defer func() {
 		if o.full {
 			f.finish()
 		} else if !o.json {
-			os.Stdout.Write(c.finish())
+			_, _ = writer.Write(c.finish())
+		}
+		if flushErr := writer.Flush(); err == nil && flushErr != nil {
+			code, err = 2, flushErr
 		}
 	}()
 	for {
@@ -299,22 +309,32 @@ func monitor(r *bufio.Reader, o options) (int, error) {
 			return 2, e
 		}
 		if o.json {
-			show(os.Stdout, m)
+			show(writer, m)
 		} else if o.full {
 			e = f.event(m)
 		} else {
 			var b []byte
 			b, e = c.event(m)
-			os.Stdout.Write(b)
+			_, _ = writer.Write(b)
 		}
 		if e != nil {
 			return 2, e
 		}
 		if str(m, "type") == "error" {
 			if !o.json && !o.full {
-				show(os.Stderr, m)
+				if err := writer.Flush(); err != nil {
+					return 2, err
+				}
+				show(diagnostics, m)
 			}
 			return 2, nil
+		}
+		// 已收到完整訊息時繼續渲染，否則先交付畫面再等下一批資料。
+		buffered, _ := r.Peek(r.Buffered())
+		if bytes.IndexByte(buffered, '\n') < 0 {
+			if err := writer.Flush(); err != nil {
+				return 2, err
+			}
 		}
 	}
 }

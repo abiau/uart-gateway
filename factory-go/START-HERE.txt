@@ -8,3 +8,9 @@ UART Gateway 工廠版
 5. 驗證完成後按「停止」，也可直接關閉視窗。
 
 若畫面顯示錯誤，請把視窗中的 UART 和 SSH 狀態告知維護者。
+
+命令列 Server
+
+在此資料夾開啟 PowerShell，執行 .\uart-server.exe --serial COM3。
+預設 115200 8N1，監聽本機 127.0.0.1:18081。用 --help 查看其他參數。
+按 Ctrl+C 停止。若使用同一個 COM 埠或 TCP 埠，請擇一啟動 Server 或 Gateway。

@@ -1,14 +1,16 @@
-package main
+package factory
 
 import (
 	"bufio"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -477,8 +479,12 @@ func (g *gateway) closeTerminal(t *terminal) {
 }
 
 func (g *gateway) writeTerminal(t *terminal, message frame) frame {
-	data, err := base64.StdEncoding.Strict().DecodeString(message.text("data_b64"))
-	if message["op"] != "terminal_write" || err != nil || len(data) == 0 || len(data) > maxCommand {
+	encoded := message.text("data_b64")
+	if message["op"] != "terminal_write" || strings.ContainsAny(encoded, "\r\n") {
+		return errorFrame("invalid_request", "互動連線只接受 terminal_write 或 terminal_close")
+	}
+	data, err := base64.StdEncoding.Strict().DecodeString(encoded)
+	if err != nil || len(data) == 0 || len(data) > maxCommand {
 		return errorFrame("invalid_request", "互動寫入每筆必須為 1～4096 bytes")
 	}
 	g.mu.Lock()
@@ -510,19 +516,26 @@ func (g *gateway) handleTerminal(conn net.Conn, reader *bufio.Reader) {
 	if sendFrame(conn, frame{"type": "terminal", "id": t.id, "newline": g.newline, "log_redacted": true}) != nil {
 		return
 	}
-	input := make(chan frame)
+	type terminalInput struct {
+		message frame
+		err     error
+	}
+	input := make(chan terminalInput)
 	finished := make(chan struct{})
 	defer close(finished)
 	go func() {
 		defer close(input)
 		for {
 			message, err := readFrame(reader)
-			if err != nil {
+			if errors.Is(err, io.EOF) {
 				return
 			}
 			select {
-			case input <- message:
+			case input <- terminalInput{message, err}:
 			case <-finished:
+				return
+			}
+			if err != nil {
 				return
 			}
 		}
@@ -534,10 +547,15 @@ func (g *gateway) handleTerminal(conn net.Conn, reader *bufio.Reader) {
 		case <-t.lost:
 			_ = sendFrame(conn, errorFrame("terminal_lost", "UART 故障或 RX 佇列溢位"))
 			return
-		case message, ok := <-input:
+		case request, ok := <-input:
 			if !ok {
 				return
 			}
+			if request.err != nil {
+				_ = sendFrame(conn, errorFrame("invalid_request", request.err.Error()))
+				return
+			}
+			message := request.message
 			if message["op"] == "terminal_close" {
 				g.closeTerminal(t)
 				_ = sendFrame(conn, frame{"type": "terminal_closed", "shell": "uncertain"})

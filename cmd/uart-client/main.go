@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -327,7 +329,12 @@ func operate(c net.Conn, r *bufio.Reader, o options) (int, error) {
 			return 2, e
 		}
 		if term.IsTerminal(int(os.Stdout.Fd())) {
-			os.Stdout.Write(b)
+			if runtime.GOOS == "windows" {
+				b = bytes.ToValidUTF8(b, []byte("�"))
+			}
+			if _, e := os.Stdout.Write(b); e != nil {
+				return 2, e
+			}
 		} else {
 			fmt.Print(safe(b))
 		}

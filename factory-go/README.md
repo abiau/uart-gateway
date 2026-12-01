@@ -4,7 +4,9 @@ Win11 x64 工位使用 `Start-Gateway.exe`。單一 Go 執行檔包含 COM 列�
 
 ## 維護者建置
 
-使用 Go 1.26 以上。在專案目錄執行 `./scripts/build-factory-go.ps1`。Go 若未加入 PATH，可用 `-Go` 指定 `go.exe` 的路徑。預設輸出是 `dist/uart-gateway-go-win11-x64` 資料夾。建置保留既有的輸出，可用 `-OutputDirectory` 指定新位置。
+使用 Go 1.26 以上。在專案目錄執行 `./scripts/build-factory-go.ps1`。Go 若未加入 PATH，可用 `-Go` 指定 `go.exe` 的路徑。預設輸出是 `dist/uart-gateway-go-win11-x64` 資料夾，包含圖形版 `Start-Gateway.exe` 和命令列版 `uart-server.exe`。建置保留既有的輸出，可用 `-OutputDirectory` 指定新位置。
+
+命令列版用法請見[Windows Server 說明](../README.md#windows-11-命令列-server)。工位需要內建 SSH 反向轉送時，使用圖形版。
 
 ## 每個工位的設定
 

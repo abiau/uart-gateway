@@ -22,8 +22,10 @@ $oldOS, $oldArch, $oldCgo, $oldAMD = $env:GOOS, $env:GOARCH, $env:CGO_ENABLED, $
 Push-Location (Join-Path $root 'factory-go')
 try {
     $env:GOOS, $env:GOARCH, $env:CGO_ENABLED, $env:GOAMD64 = 'windows', 'amd64', '0', 'v1'
-    & $goCommand build -trimpath -ldflags '-H=windowsgui -s -w' -o (Join-Path $bundle 'Start-Gateway.exe') .
-    if ($LASTEXITCODE -ne 0) { throw 'Go build failed.' }
+    & $goCommand build -trimpath -ldflags '-H=windowsgui -s -w' -o (Join-Path $bundle 'Start-Gateway.exe') ./cmd/start-gateway
+    if ($LASTEXITCODE -ne 0) { throw 'Gateway build failed.' }
+    & $goCommand build -trimpath -ldflags '-s -w' -o (Join-Path $bundle 'uart-server.exe') ./cmd/uart-server
+    if ($LASTEXITCODE -ne 0) { throw 'Server build failed.' }
 
     Copy-Item -LiteralPath 'config.json','START-HERE.txt' -Destination $bundle
     $keys = Join-Path $bundle 'keys'
@@ -35,9 +37,9 @@ try {
     $sdk = & $goCommand env GOROOT
     if ($LASTEXITCODE -ne 0) { throw 'Cannot locate the Go runtime license.' }
     Copy-Item -LiteralPath (Join-Path $sdk 'LICENSE') -Destination (Join-Path $licenses 'go.txt')
-    $modules = & $goCommand list -m -f '{{.Path}}|{{.Dir}}' all
+    $modules = & $goCommand list -deps -f '{{with .Module}}{{.Path}}|{{.Dir}}{{end}}' ./cmd/start-gateway ./cmd/uart-server
     if ($LASTEXITCODE -ne 0) { throw 'Cannot list dependency license paths.' }
-    foreach ($module in $modules) {
+    foreach ($module in ($modules | Sort-Object -Unique)) {
         $name, $path = $module -split '\|', 2
         if ($path -and $name -ne 'uart-gateway/factory') {
             $license = Join-Path $path 'LICENSE'
