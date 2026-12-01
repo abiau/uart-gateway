@@ -8,7 +8,11 @@ IPCam ← UART → Windows Server（COM3）← TCP / 既有 SSH Tunnel → Clien
 
 僅三個核心檔案：`server.py` 管 UART、命令鎖與 Log；`client.py` 提供 exec、monitor、status、interrupt 與 terminal；`protocol.py` 處理 NDJSON 與 Shell Marker。Windows Server 使用 pyserial，Client 僅使用 Python 標準函式庫，也可在 Windows 執行。
 
-## Windows 最簡啟動
+## 工廠 Win11 Go 免安裝包
+
+使用 [Go 工廠版 Gateway](factory-go/README.md) 的配置方式準備工位資料夾。PE 接上 USB-UART 並雙擊 `Start-Gateway.exe`，即可在 Win11 選 COM 埠、啟動 Gateway 並建立 SSH 反向轉送。
+
+## Windows Python Server 啟動方式
 
 需要 Python 3.10 以上。首次安裝，在專案目錄執行：
 

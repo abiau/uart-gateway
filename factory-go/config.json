@@ -1,0 +1,17 @@
+{
+  "uart": {
+    "port": "",
+    "usb_serial_number": "",
+    "baud": 115200,
+    "newline": "cr"
+  },
+  "ssh": {
+    "enabled": true,
+    "host": "d3s1",
+    "port": 22,
+    "user": "uart-station",
+    "remote_port": 18101,
+    "identity_file": "keys/station_ed25519",
+    "known_hosts": "keys/known_hosts"
+  }
+}
