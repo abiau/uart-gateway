@@ -10,7 +10,7 @@
     "host": "d3s1",
     "port": 22,
     "user": "uart-station",
-    "remote_port": 18101,
+    "remote_port": 18081,
     "identity_file": "keys/station_ed25519",
     "known_hosts": "keys/known_hosts"
   }

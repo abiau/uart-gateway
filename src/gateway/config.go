@@ -36,7 +36,7 @@ var comName = regexp.MustCompile(`^COM[1-9][0-9]*$`)
 
 func loadConfig(path string) (config, error) {
 	settings := config{UART: uartConfig{Baud: 115200, Newline: "cr"},
-		SSH: sshConfig{Port: 22, RemotePort: 18101, IdentityFile: "keys/station_ed25519", KnownHosts: "keys/known_hosts"}}
+		SSH: sshConfig{Port: 22, RemotePort: defaultPort, IdentityFile: "keys/station_ed25519", KnownHosts: "keys/known_hosts"}}
 	file, err := os.Open(path)
 	if err != nil {
 		return settings, err

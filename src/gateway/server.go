@@ -35,8 +35,8 @@ func openGateway(address, logPath, port string, baud int, newline string, open u
 func runServer(ctx context.Context, args []string, stdout, stderr io.Writer, open uartOpener) int {
 	flags := flag.NewFlagSet("uart-server", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	host := flags.String("host", "127.0.0.1", "TCP 監聽位址")
-	port := flags.Int("port", 18081, "TCP 連接埠")
+	host := flags.String("host", defaultHost, "TCP 監聽位址")
+	port := flags.Int("port", defaultPort, "TCP 連接埠")
 	serial := flags.String("serial", "COM3", "Windows COM 埠")
 	baud := flags.Int("baud", 115200, "UART 鮑率")
 	newline := flags.String("newline", "cr", "Shell 換行格式（cr、lf 或 crlf）")

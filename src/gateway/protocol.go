@@ -19,12 +19,14 @@ import (
 )
 
 const (
-	localAddress = "127.0.0.1:18081"
-	maxCommand   = 4096
-	maxOutput    = 1 << 20
-	maxFrame     = 2 << 20
+	defaultHost = "127.0.0.1"
+	defaultPort = 18081
+	maxCommand  = 4096
+	maxOutput   = 1 << 20
+	maxFrame    = 2 << 20
 )
 
+var localAddress = net.JoinHostPort(defaultHost, strconv.Itoa(defaultPort))
 var endings = map[string]string{"cr": "\r", "lf": "\n", "crlf": "\r\n"}
 var features = []string{"cwd", "terminal"}
 

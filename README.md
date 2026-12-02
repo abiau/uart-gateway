@@ -3,75 +3,49 @@
 讓 Linux 上的 Codex 經 TCP 與 Windows UART 操作 IPCam Shell，不需要 SSH 登入 IPCam。exec 使用已登入的 Shell，terminal 可手動登入與互動操作。
 
 ```text
-IPCam ← UART → Windows Server（COM3）← TCP / 既有 SSH Tunnel → Client / Codex
+uart-gateway/
+├── gateway/                       Win11 部署
+│   ├── Start-Gateway.exe          雙擊啟動 UART 與 SSH 反向轉送
+│   ├── config.json                COM 與 SSH 設定
+│   └── keys/                      工位私鑰、已核對的 known_hosts
+├── client/                        Ubuntu 部署
+│   ├── uart-client-linux-amd64     x86_64
+│   └── uart-client-linux-arm64     aarch64
+└── src/
+    ├── gateway/                   Go Gateway、命令列 Server 與測試
+    └── client/                    Go Client 與測試
 ```
 
-Client、Server 和 Gateway 都使用 Go。Win11 的命令列 Server 與圖形 Gateway 共用 COM、命令鎖、NDJSON 和 UART Log。使用預先編譯的執行檔即可啟動。Win11 工位需要對應的 USB-UART 驅動程式。
+## Windows 11 Gateway
 
-## 工廠 Win11 Go 免安裝包
+1. 將建置好的 `gateway/` 複製到 Win11。在同目錄的 `config.json` 填寫 Ubuntu 的 `ssh.host` 和 `ssh.user`。SSH 連接埠 `ssh.port` 預設為 `22`。
+2. 在 `gateway/keys/` 放入與設定相符的工位私鑰與已核對的 `known_hosts`。
+3. 接上 USB-UART，雙擊 `Start-Gateway.exe`。若畫面要求選擇 COM，選好後按「啟動」。看到 COM 已開啟和 SSH 轉送已建立後，保持視窗開啟。
 
-使用 [Go 工廠版 Gateway](factory-go/README.md) 的配置方式準備工位資料夾。PE 接上 USB-UART 並雙擊 `Start-Gateway.exe`，即可在 Win11 選 COM 埠、啟動 Gateway 並建立 SSH 反向轉送。
-
-## Windows 11 命令列 Server
-
-在執行檔所在的資料夾開啟 PowerShell，啟動 Server：
-
-```powershell
-.\uart-server.exe
-```
-
-預設獨占 **COM3、115200、8N1、無 flow control**，TCP 僅監聽 **127.0.0.1:18081**，Shell 換行使用 **CR**。DTR／RTS 設為 false；硬體／驅動在開啟 COM 時仍可能影響控制線。COM 被占用時直接報錯退出。
-
-改用 COM4：
-
-```powershell
-.\uart-server.exe --serial COM4
-```
-
-一個 Server 只開一個 COM，可用 `--host`、`--port`、`--serial`、`--baud`、`--newline`、`--log` 設定。`--newline` 可選 `cr`、`lf`、`crlf`。Server 不會自動送出 CR、登入、探測或 Ctrl+C。在 Server 視窗按 Ctrl+C 可關閉 Server 並釋放 COM。使用同一個 COM 或同一個 TCP 埠時，請只啟動 Server 或 Gateway 其中一個。
+Win11 的 UART 服務與 Ubuntu 上的 SSH 轉送預設都監聽 `127.0.0.1:18081`。若既有工位的 `config.json` 指定其他 `ssh.remote_port`，請將它改成 `18081`，並同步調整 SSH 主機上的 `PermitListen` 規則（若有）。[工位與 SSH 主機設定](src/gateway/README.md)
 
 ## Ubuntu Server 16.04／22.04 Client
 
-同一 CPU 架構可共用一個執行檔。x86-64 使用 amd64，ARM64 使用 arm64。
+將 `client/` 複製到接收 SSH 轉送的 Ubuntu 主機。使用 `uname -m` 確認架構。以下以 `x86_64` 為例，`aarch64` 請改用 `uart-client-linux-arm64`。
 
-在有 Go 1.26 以上的開發機建置三個程式（依賴版本由各模組的 go.mod／go.sum 固定）：
-
-```powershell
-./scripts/build-client.ps1
-./scripts/build-factory-go.ps1
-```
-
-Linux 開發機可用 `sh scripts/build-client.sh` 編譯 client。Linux 產物為 `dist/uart-client-linux-amd64`、`dist/uart-client-linux-arm64`，以 `CGO_ENABLED=0` 靜態連結，amd64 使用 v1 CPU 基準。PowerShell 腳本也會編譯 Windows client，並將 Windows server、工廠 gateway 與設定範本輸出至 `dist/uart-gateway-go-win11-x64`。
-
-複製對應執行檔到 Linux 後：
-
-```bash
-chmod +x uart-client-linux-amd64
+```sh
+cd client
 mkdir -p ~/.local/bin
-cp uart-client-linux-amd64 ~/.local/bin/uart-client
-# 請確保 ~/.local/bin 在 PATH 中
+install -m 755 uart-client-linux-amd64 ~/.local/bin/uart-client
+export PATH="$HOME/.local/bin:$PATH"
 uart-client status
 uart-client exec 'uname -a'
-uart-client exec --cwd /tmp 'pwd' --json
 uart-client monitor
 uart-client terminal
 ```
 
-### 既有 SSH Reverse Tunnel
-
-沿用既有 Tunnel，確保 Linux 的 `127.0.0.1:18081` 轉送至 Windows 的 `127.0.0.1:18081`。若從 Windows 手動建立，參考：
-
-```powershell
-ssh -N -o ExitOnForwardFailure=yes -R 127.0.0.1:18081:127.0.0.1:18081 user@linux-host
-```
-
-`uart-server.exe` 可沿用外部 SSH。`Start-Gateway.exe` 可在 `config.json` 設定內建 SSH 反向轉送。若 Linux 的本機轉送埠不同，改用：
+Client 預設連線 `127.0.0.1:18081`。若工位使用其他轉送埠，請把 `--port` 放在子指令前。
 
 ```bash
 uart-client --host 127.0.0.1 --port 18082 status
 ```
 
-`--host`、`--port` 放在子指令前。TCP 本身沒有認證／加密，僅供受信任的本機與 SSH Tunnel 使用；能連到該埠的程序即可 exec。
+`--host` 同樣放在子指令前。TCP 介面供受信任的本機及 SSH 轉送使用，能連到該埠的程序即可執行 UART 指令。
 
 ## CLI 指令
 
@@ -91,10 +65,10 @@ Server 使用隨機 128-bit ID 的開始／結束 Marker，結束標記帶 Exit 
 
 使用 `--cwd` 明確指定本次 exec 的 **IPCam 工作目錄**：
 
-```powershell
-.\uart-client.exe exec --cwd /mnt/flash2/patch "pwd"
-.\uart-client.exe exec --cwd /mnt/flash2/patch "ls"
-.\uart-client.exe exec --cwd "/tmp/path with spaces" "ls"
+```sh
+uart-client exec --cwd /mnt/flash2/patch 'pwd'
+uart-client exec --cwd /mnt/flash2/patch 'ls'
+uart-client exec --cwd '/tmp/path with spaces' 'ls'
 ```
 
 路徑由 Server 安全處理引號，作為字面值，不展開 `$變數`、`~` 或 Shell 語法；含空白、單引號及以 `-` 開頭的路徑均支援，空路徑與控制字元會拒絕。絕對路徑從 IPCam 根目錄計算，相對路徑從原登入 Shell 的目錄計算，且不受 CDPATH 搜尋影響。
@@ -193,15 +167,15 @@ Monitor 不能寫 UART，也不能在同一連線改成 exec、interrupt 或 ter
 
 ### terminal：同畫面輸入與接收
 
-先重新啟動新版 Server，再於 PowerShell 執行：
+在 Ubuntu 的互動終端執行：
 
-```powershell
-.\uart-client.exe terminal
+```sh
+uart-client terminal
 ```
 
-Linux 使用 `uart-client terminal`。需要真正的互動終端，不接受 stdin／stdout 管線；純接收或導出資料請使用 monitor。若畫面沒有提示符，可自行按 Enter；程式不會自動送探測指令。
+純接收或導出資料請使用 monitor。若畫面沒有提示符，可自行按 Enter。
 
-此模式將鍵盤資料直接送到 UART，不包裝 Shell 命令、不加 Marker、不做本機 Echo，原樣顯示 UART RX。可以手動輸入帳密、回答互動提示、觀察 reboot 後的開機與登入畫面；顏色、游標、方向鍵、退格與 UTF-8 由終端處理。Enter 沿用 Server 的 `--newline` 設定，預設 CR。
+此模式將鍵盤資料直接送到 UART，不包裝 Shell 命令、不加 Marker、不做本機 Echo，原樣顯示 UART RX。可以手動輸入帳密、回答互動提示、觀察 reboot 後的開機與登入畫面；顏色、游標、方向鍵、退格與 UTF-8 由終端處理。Enter 遵循 Gateway 的 `uart.newline` 或命令列 Server 的 `--newline` 設定，預設 CR。
 
 | 按鍵 | 行為 |
 | --- | --- |
@@ -214,9 +188,9 @@ terminal 內的 `cd` 直接改變登入 Shell 的目錄，會保留至後續互�
 
 離開或斷線後，Server 保留 `shell=uncertain` 並阻擋新的 exec。確認設備已登入 Shell、前景命令已結束後，明確執行：
 
-```powershell
-.\uart-client.exe terminal --shell-ready
-.\uart-client.exe exec "pwd"
+```sh
+uart-client terminal --shell-ready
+uart-client exec 'pwd'
 ```
 
 `--shell-ready` 是人工對目前狀態的確認，不進入終端、不探測或寫 UART；它恢復 exec 與正常 Log，不還原未知舊命令的 Exit Code。若尚未確定設備狀態，先重新進入 terminal 查看／恢復。Server 不會因看到 Prompt 或離開終端就自動確認。
@@ -245,12 +219,12 @@ uart-client status
 
 ### interrupt：送 Ctrl+C 到 IPCam
 
-```powershell
-.\uart-client.exe interrupt
-.\uart-client.exe status
+```sh
+uart-client interrupt
+uart-client status
 ```
 
-Linux 對應使用 `uart-client interrupt`。若 exec 正在等待，請另開終端送出；在 Monitor 或 exec 視窗按鍵盤 Ctrl+C 仍只停止本機 Client，不會自動傳到 IPCam。
+若 exec 正在等待，請另開終端送出；在 Monitor 或 exec 視窗按鍵盤 Ctrl+C 仍只停止本機 Client，不會自動傳到 IPCam。
 
 Server 收到明確請求後只寫入一次 `0x03`，不附加換行、不重送原命令，也不在失敗／斷線後重送中斷。正常回覆為 JSON：
 
@@ -317,24 +291,34 @@ Monitor 集中處理 TCP 讀取緩衝中已完整的 NDJSON 訊息，再輸出�
 
 前後 UART bytes 的 SHA-256 相同，三種 Monitor 模式的顯示內容也完全相同。這是離線模擬、未限制 UART 線速的處理成本比較，不能視為實體 UART 或 SSH Tunnel 的傳輸速度提升；實際改善幅度取決於 Driver 分段與 TCP 封包到達情況。本機完整比較結果存於 `logs/performance-comparison.json`。
 
-## 測試
+## 維護者建置
 
-在專案根目錄執行 Go client 與共用 UART 核心的測試。
+使用 Go 1.26 以上，在專案根目錄以 `go build` 直接輸出至部署目錄。Linux Client 以 `CGO_ENABLED=0` 靜態連結，amd64 使用 v1 CPU 基準。
 
 ```sh
-go test ./...
-go vet ./...
-sh scripts/build-client.sh
-(cd factory-go && UART_CLIENT_BIN=../dist/uart-client-linux-amd64 go test ./... && go vet ./...)
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 GOAMD64=v1 go -C src/gateway build -trimpath -ldflags '-H=windowsgui -s -w' -o ../../gateway/Start-Gateway.exe ./cmd/start-gateway
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOAMD64=v1 go -C src/client build -trimpath -o ../../client/uart-client-linux-amd64 ./cmd/uart-client
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go -C src/client build -trimpath -o ../../client/uart-client-linux-arm64 ./cmd/uart-client
 ```
 
-Windows 可先用 `./scripts/build-client.ps1`，再於 `factory-go` 目錄將 `UART_CLIENT_BIN` 設為 `../dist/uart-client-windows-amd64.exe`。Fake UART 整合測試以真實 TCP 驗證命令、Monitor、手動 Shell 恢復、逾時後遲到完成，以及 SSH 反向轉送。CI 也會在 Ubuntu 容器執行 Linux client。
+## 測試
 
-COM 實機測試請在 Win11 的 `factory-go` 目錄執行。請確認 IPCam 已登入 POSIX Shell，並釋放指定的 COM 與 TCP 埠。測試會依序打開指定 COM，實際向設備送出測試命令。
+在 Linux 開發機完成建置後，從專案根目錄執行：
+
+```sh
+go -C src/client test ./...
+go -C src/client vet ./...
+UART_CLIENT_BIN="$PWD/client/uart-client-linux-amd64" go -C src/gateway test ./...
+go -C src/gateway vet ./...
+```
+
+Fake UART 整合測試以真實 TCP 驗證命令、Monitor、手動 Shell 恢復、逾時後遲到完成，以及 SSH 反向轉送。CI 也會在 Ubuntu 容器執行 Linux Client。
+
+COM 實機測試請在 Win11 的 `src/gateway` 目錄執行。請確認 IPCam 已登入 POSIX Shell，並釋放指定的 COM 與 TCP 埠。測試會依序打開指定 COM，實際向設備送出測試命令。
 
 ```powershell
 go test -tags hardware -run '^TestHardwareSmoke$' -count=1 -v -args -ports COM3,COM4
 go test -tags hardware -run '^TestHardwareSmoke$' -count=1 -v -args -ports COM4 -tcp-port 18082 -interrupt -test-cwd -test-terminal
 ```
 
-每輪紀錄放在 `factory-go/logs/hardware-COMx-*/uart.ndjson`。選用 `-test-terminal` 時，測試等待 IPCam 的 ` # ` 提示符，並驗證回到原始工作目錄。
+每輪紀錄放在 `src/gateway/logs/hardware-COMx-*/uart.ndjson`。選用 `-test-terminal` 時，測試等待 IPCam 的 ` # ` 提示符，並驗證回到原始工作目錄。

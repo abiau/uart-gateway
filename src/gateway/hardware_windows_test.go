@@ -19,7 +19,7 @@ import (
 
 var (
 	smokePorts     = flag.String("ports", "", "已登入 POSIX Shell 的 COM 埠，以逗號分隔")
-	smokeTCPPort   = flag.String("tcp-port", "18081", "測試 Server 的本機 TCP 連接埠")
+	smokeTCPPort   = flag.String("tcp-port", strconv.Itoa(defaultPort), "測試 Server 的本機 TCP 連接埠")
 	smokeInterrupt = flag.Bool("interrupt", false, "驗證 Ctrl+C 中斷執行中及已逾時的命令")
 	smokeCwd       = flag.Bool("test-cwd", false, "驗證指定工作目錄、無效路徑及目錄還原")
 	smokeTerminal  = flag.Bool("test-terminal", false, "驗證終端 cd、Ctrl+C 及恢復 exec")

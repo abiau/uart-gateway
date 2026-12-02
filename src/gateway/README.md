@@ -1,0 +1,53 @@
+# Go 工廠版 Windows Gateway
+
+Win11 x64 工位使用專案根目錄的 `gateway/`。其中的 `Start-Gateway.exe` 包含 COM 列舉、UART Gateway、原生視窗和 SSH 反向轉送。工位需要 USB-UART 驅動程式與到指定 SSH 主機的網路。[建置方式](../../README.md#維護者建置)
+
+## 每個工位的設定
+
+1. 複製一份 `gateway/`。在 `config.json` 填寫 `ssh.host` 和專用帳號 `ssh.user`。SSH 連接埠 `ssh.port` 預設為 `22`，轉送埠 `ssh.remote_port` 預設為 `18081`。同一台 SSH 主機上同時連線的工位各自使用不同遠端埠。單機驗證可設定 `ssh.enabled` 為 `false`。
+2. 在 `keys` 放入工位專用 OpenSSH 私鑰，以及已核對的 `known_hosts`。連線時直接從設定的檔案讀取私鑰，工位私鑰須能在無人輸入密碼的情況下載入。使用可獨立撤銷的金鑰並以受控管道交付。`known_hosts` 的主機名稱與 SSH 埠須符合設定，例如 `d3s1` 或非預設埠的 `[d3s1]:2222`。
+3. `uart.port` 可指定固定 COM 埠，例如 `COM7`。若希望辨識同一個 USB-UART，即使 COM 編號變更也自動選取，可改填 `uart.usb_serial_number`。兩項留空時，偵測到單一 USB 序列埠會自動啟動。多個或無法辨識時可在視窗選埠、重新掃描，再按「啟動」。
+4. 工位接上 USB-UART 後雙擊 `Start-Gateway.exe`，在遠端驗證期間保持視窗開啟。驗證完成可按「停止」或關閉視窗。
+
+## SSH 主機端
+
+為工位專用帳號登錄公鑰並限制權限。以下以 `uart-station` 和預設轉送埠 `18081` 為例。
+
+```sshconfig
+Match User uart-station
+    AuthenticationMethods publickey
+    AllowTcpForwarding remote
+    AllowStreamLocalForwarding no
+    PermitListen 127.0.0.1:18081
+    GatewayPorts no
+    MaxSessions 0
+    AllowAgentForwarding no
+    X11Forwarding no
+```
+
+使用 Ubuntu 16.04 內建的 OpenSSH 7.2 時，省略 `PermitListen` 並保留 `GatewayPorts no`。Gateway 與反向轉送預設各自監聽該主機的 `127.0.0.1:18081`，能在 SSH 主機上連到轉送埠的程序即可使用 UART。在 SSH 主機執行：
+
+```bash
+uart-client status
+uart-client monitor
+```
+
+工位會寫入 `gateway/logs/uart.ndjson`。SSH 連線建立後若中斷，程式等待五秒後嘗試重連，並保留本機 Gateway 的命令追蹤。若 SSH 顯示失敗，處理原因後可按「重連 SSH」。
+
+## 維護用命令列 Server
+
+在 Win11 上使用 PowerShell，從專案根目錄建置並啟動：
+
+```powershell
+New-Item -ItemType Directory -Force build | Out-Null
+go -C src/gateway build -trimpath -o ../../build/uart-server.exe ./cmd/uart-server
+.\build\uart-server.exe --serial COM4
+```
+
+預設使用 COM3、115200 8N1、CR、停用 flow control，並在 `127.0.0.1:18081` 監聽。用 `--help` 查看 COM、鮑率、換行、地址、埠和 Log 參數。PowerShell 內按 Ctrl+C 會停止 Server 並釋放 COM。每個 COM 和監聽埠同時供一個程式使用。
+
+命令列 Server 使用外部 SSH 轉送。已有轉送的工位可沿用既有設定，也可在另一個 PowerShell 建立：
+
+```powershell
+ssh -N -o ExitOnForwardFailure=yes -R 127.0.0.1:18081:127.0.0.1:18081 user@linux-host
+```
