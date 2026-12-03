@@ -51,3 +51,16 @@ go -C src/gateway build -trimpath -o ../../build/uart-server.exe ./cmd/uart-serv
 ```powershell
 ssh -N -o ExitOnForwardFailure=yes -R 127.0.0.1:18081:127.0.0.1:18081 user@linux-host
 ```
+
+## Windows 命令列一鍵啟動
+
+在專案根目錄用 PowerShell 建置 Windows Server 和 Client：
+
+```powershell
+go -C src/gateway build -trimpath -o ../../gateway/uart-server.exe ./cmd/uart-server
+go -C src/client build -trimpath -o ../../gateway/uart-client.exe ./cmd/uart-client
+```
+
+雙擊 `gateway/Start-UART.cmd`。啟動器讀取 `gateway/config.json` 的 COM、鮑率及換行設定。COM 留空時使用 COM5。SSH 使用目前 Windows 帳號的 OpenSSH 設定及金鑰，請先確認已能透過該設定連到 `ssh.host`。SSH 連線失敗時仍可使用本機 UART。
+
+保留選單視窗即可讓遠端 Client 連線。按 `T` 可進入本機 UART 終端，按 `Ctrl+]` 返回選單。離開終端後，若要恢復 `exec`，先確認設備 Shell 已登入且閒置，再用 `C` 確認。按 `Q` 停止 Gateway 和 SSH。
