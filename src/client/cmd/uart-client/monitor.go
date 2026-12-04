@@ -44,6 +44,9 @@ func (c *compact) start(m message, started bool) error {
 	return e
 }
 func (c *compact) feed(data []byte) []byte {
+	if c.phase != "echo" && c.phase != "body" {
+		return data
+	}
 	var out []byte
 	for _, b := range data {
 		switch c.phase {
@@ -169,7 +172,7 @@ func (f *full) text(s string) {
 		fmt.Fprintf(f.output, "[%s] RX  ", f.stamp)
 		f.line = true
 	}
-	fmt.Fprint(f.output, s)
+	io.WriteString(f.output, s)
 	if s == "\n" {
 		f.line = false
 	}
@@ -185,6 +188,17 @@ func (f *full) esc() {
 func (f *full) rx(b []byte, final bool) {
 	f.pending = append(f.pending, b...)
 	for len(f.pending) > 0 {
+		if !f.cr && f.escape == "" {
+			count := 0
+			for count < len(f.pending) && f.pending[count] >= ' ' && f.pending[count] <= '~' {
+				count++
+			}
+			if count > 0 {
+				f.text(string(f.pending[:count]))
+				f.pending = f.pending[count:]
+				continue
+			}
+		}
 		if !final && !utf8.FullRune(f.pending) {
 			break
 		}

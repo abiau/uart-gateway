@@ -38,3 +38,18 @@ func TestMonitorBatchDeliversOutputBeforeInvalidFrame(t *testing.T) {
 		}
 	}
 }
+
+func TestFullMonitorMixedOutputAcrossReadBoundaries(t *testing.T) {
+	input := []byte("line 界\r\nnext \x1b[32mgreen\x1b[0m\ragain\t\xff\n")
+	want := "[test] RX  line 界\n[test] RX  next \x1b[32mgreen\x1b[0m<CR>again\t\\xff\n"
+	for split := range len(input) + 1 {
+		var output bytes.Buffer
+		formatter := full{output: &output, stamp: "test"}
+		formatter.rx(input[:split], false)
+		formatter.rx(input[split:], false)
+		formatter.finish()
+		if got := output.String(); got != want {
+			t.Fatalf("split %d: got %q, want %q", split, got, want)
+		}
+	}
+}

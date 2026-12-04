@@ -145,7 +145,7 @@ func (r execRequest) payload(id, newline string) ([]byte, error) {
 		}
 		command = "CDPATH= cd " + quoteShell(cwd) + " && exec sh -c " + quoteShell(command)
 	}
-	wire := fmt.Sprintf(`( trap ':' INT; printf '\n%%s%%s\n' '__UART_BEGIN_' '%s__'; if sh -c %s </dev/null 2>&1; then _uart_rc=0; else _uart_rc=$?; fi; printf '\n%%s%%s:%%s\n' '__UART_END_' '%s__' "$_uart_rc" )`, id, quoteShell(command), id) + endings[newline]
+	wire := fmt.Sprintf(`( trap ':' INT; set -- '%s'; printf '\n__UART_BEGIN_%%s__\n' "$1"; sh -c %s </dev/null 2>&1 && _uart_rc=0 || _uart_rc=$?; printf '\n__UART_END_%%s__:%%s\n' "$1" "$_uart_rc" )`, id, quoteShell(command)) + endings[newline]
 	if len(wire) > maxCommand || strings.Contains(wire, "__UART_BEGIN_"+id+"__") || strings.Contains(wire, "__UART_END_"+id+"__:") {
 		return nil, errors.New("含包裝的命令超過 4096 bytes 或包含保留標記")
 	}

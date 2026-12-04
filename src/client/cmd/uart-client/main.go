@@ -39,12 +39,17 @@ func read(r *bufio.Reader) (message, error) {
 		if len(line)+len(p) > maxFrame {
 			return nil, errors.New("NDJSON 訊息過大")
 		}
-		line = append(line, p...)
 		if e == bufio.ErrBufferFull {
+			line = append(line, p...)
 			continue
 		}
 		if e != nil {
 			return nil, e
+		}
+		if line == nil {
+			line = p
+		} else {
+			line = append(line, p...)
 		}
 		break
 	}
