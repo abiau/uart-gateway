@@ -30,7 +30,16 @@ func raw(m message, k string) ([]byte, error) {
 }
 func number(m message, k string) float64 { n, _ := m[k].(float64); return n }
 
-const maxFrame = 2 * 1024 * 1024
+const (
+	maxFrame          = 2 * 1024 * 1024
+	defaultHost       = "127.0.0.1"
+	defaultPort       = "18081"
+	defaultTimeout    = 10
+	minTimeout        = 0.1
+	maxTimeout        = 300
+	maxExecInputBytes = 4096
+	maxOutputBytes    = 1 << 20
+)
 
 func read(r *bufio.Reader) (message, error) {
 	var line []byte
@@ -104,12 +113,18 @@ func safe(b []byte) string {
 type options struct {
 	host, port, op, command, cwd string
 	hasCwd, json, full, ready    bool
+	help                         bool
 	timeout                      float64
 	maximum                      int
 }
 
 func parse(args []string) (o options, e error) {
-	o = options{host: "127.0.0.1", port: "18081", timeout: 10, maximum: 1048576}
+	o = options{host: defaultHost, port: defaultPort, timeout: defaultTimeout, maximum: maxOutputBytes}
+	if len(args) > 0 && args[0] == "help" {
+		o.help = true
+		args = args[1:]
+	}
+	var jsonBeforeCommand bool
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		k, v, eq := strings.Cut(a, "=")
@@ -125,7 +140,7 @@ func parse(args []string) (o options, e error) {
 		}
 		switch k {
 		case "--help", "-h":
-			return o, errors.New("usage: uart-client [--host HOST] [--port PORT] {exec COMMAND [--cwd PATH] [--timeout SEC] [--max-output N] [--json]|monitor [--full|--json]|status|interrupt|terminal [--shell-ready]}")
+			o.help = true
 		case "--host", "--port":
 			if o.op != "" {
 				return o, errors.New("--host/--port 必須放在子指令前")
@@ -159,9 +174,7 @@ func parse(args []string) (o options, e error) {
 				return o, e
 			}
 		case "--json":
-			if o.op != "exec" && o.op != "monitor" {
-				return o, errors.New("invalid --json")
-			}
+			jsonBeforeCommand = jsonBeforeCommand || o.op == ""
 			o.json = true
 		case "--full":
 			if o.op != "monitor" {
@@ -192,13 +205,22 @@ func parse(args []string) (o options, e error) {
 			}
 		}
 	}
+	if o.help {
+		if o.op != "" && findCommandHelp(o.op) == nil {
+			return o, fmt.Errorf("未知子指令 %q，請用 --help 查看列表", o.op)
+		}
+		return o, nil
+	}
+	if o.json && (jsonBeforeCommand || (o.op != "exec" && o.op != "monitor")) {
+		return o, errors.New("invalid --json")
+	}
 	if o.full && o.json {
 		return o, errors.New("--full 與 --json 互斥")
 	}
 	switch o.op {
 	case "exec":
 		valid := func(s string) bool {
-			if strings.TrimSpace(s) == "" || len(s) > 4096 {
+			if strings.TrimSpace(s) == "" || len(s) > maxExecInputBytes {
 				return false
 			}
 			for _, r := range s {
@@ -208,7 +230,7 @@ func parse(args []string) (o options, e error) {
 			}
 			return true
 		}
-		if !valid(o.command) || (o.hasCwd && !valid(o.cwd)) || math.IsNaN(o.timeout) || math.IsInf(o.timeout, 0) || o.timeout < 0.1 || o.timeout > 300 || o.maximum < 1 || o.maximum > 1048576 {
+		if !valid(o.command) || (o.hasCwd && !valid(o.cwd)) || math.IsNaN(o.timeout) || math.IsInf(o.timeout, 0) || o.timeout < minTimeout || o.timeout > maxTimeout || o.maximum < 1 || o.maximum > maxOutputBytes {
 			return o, errors.New("command/cwd/timeout/max-output 不合法")
 		}
 	case "monitor", "status", "interrupt", "terminal":
@@ -357,12 +379,14 @@ func main() {
 	o, e := parse(os.Args[1:])
 	if e != nil {
 		fmt.Fprintln(os.Stderr, e)
-		for _, a := range os.Args[1:] {
-			if a == "--help" || a == "-h" {
-				os.Exit(0)
-			}
-		}
 		os.Exit(2)
+	}
+	if o.help {
+		if e := printHelp(os.Stdout, o.op, o.json); e != nil {
+			fmt.Fprintln(os.Stderr, e)
+			os.Exit(2)
+		}
+		return
 	}
 	code, e := run(o)
 	if e != nil {

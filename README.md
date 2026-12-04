@@ -49,6 +49,17 @@ uart-client --host 127.0.0.1 --port 18082 status
 
 ## CLI 指令
 
+### Help 與 AI Agent
+
+```sh
+uart-client --help
+uart-client exec --help
+uart-client help --json
+uart-client help exec --json
+```
+
+所有說明都可以離線查看。`help --json` 輸出全部子指令，指定子指令時只輸出該項。JSON 文件包含 `schema_version`、選項與預設值、輸出欄位、退出碼，以及可直接傳給程序的 `examples_argv` 陣列。陣列元素為程式名稱之後的參數，像 `uname -a` 這樣的單行命令是一個元素。
+
 ### exec
 
 ```bash
