@@ -39,10 +39,61 @@ function Test-SSHForwardReady {
     }
 }
 
+function Stop-SSHForward {
+    param($Connection)
+
+    if (-not $Connection) { return }
+    Stop-ConsoleHelper $Connection.Process
+    if ($Connection.LogStream) {
+        try {
+            if ($Connection.LogTask -and -not $Connection.LogTask.Wait(5000)) { Write-Warning 'SSH log did not finish flushing.' }
+        } catch {
+            Write-Warning $_.Exception.Message
+        } finally {
+            $Connection.LogStream.Dispose()
+        }
+    }
+}
+
+function Start-SSHForward {
+    param($Settings, [int]$LocalPort, [string]$LogPath)
+
+    $connection = [pscustomobject]@{ Process = $null; LogStream = $null; LogTask = $null }
+    try {
+        $sshHost = ([string]$Settings.host).Trim()
+        $sshPort = [int]$Settings.port
+        $remotePort = [int]$Settings.remote_port
+        if ($sshHost -notmatch '^[a-zA-Z0-9][a-zA-Z0-9._-]*$' -or
+            $sshPort -lt 1 -or $sshPort -gt 65535 -or $remotePort -lt 1 -or $remotePort -gt 65535) {
+            throw 'Invalid SSH hostname or port in config.json.'
+        }
+        $sshPath = Join-Path $env:SystemRoot 'System32\OpenSSH\ssh.exe'
+        $forward = "127.0.0.1:${remotePort}:127.0.0.1:$LocalPort"
+        Write-Host "Starting SSH reverse forwarding to $sshHost using your Windows OpenSSH profile..."
+        $sshArguments = "-N -T -n -v -p $sshPort -o BatchMode=yes -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -o ConnectTimeout=8 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 -R $forward $sshHost"
+        $connection.LogStream = [IO.FileStream]::new($LogPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite, 1)
+        $connection.Process = Start-ConsoleHelper $sshPath $sshArguments -CaptureError
+        $connection.LogTask = $connection.Process.StandardError.BaseStream.CopyToAsync($connection.LogStream)
+
+        $deadline = (Get-Date).AddSeconds(12)
+        while (-not $connection.Process.HasExited -and (Get-Date) -lt $deadline) {
+            if (Test-SSHForwardReady $LogPath $remotePort) {
+                Write-Host "SSH reverse forwarding ready on ${sshHost}:$remotePort (loopback)."
+                return $connection
+            }
+            Start-Sleep -Milliseconds 250
+        }
+        throw "SSH forwarding was not confirmed. See $LogPath"
+    } catch {
+        Stop-SSHForward $connection
+        Write-Warning $_.Exception.Message
+        Write-Host 'The local UART Gateway is available. Select R to retry SSH.'
+    }
+}
+
 $gatewayProcess = $null
-$sshProcess = $null
-$sshLogStream = $null
-$sshLogTask = $null
+$sshConnection = $null
+$sshRetries = 0
 $gatewayPort = 18081
 $serverPath = Join-Path $PSScriptRoot 'uart-server.exe'
 $clientPath = Join-Path $PSScriptRoot 'uart-client.exe'
@@ -90,49 +141,20 @@ try {
     if (-not $gatewayReady) { throw "Gateway did not start on $comPort. Check the error above." }
 
     if ($settings.ssh.enabled) {
-        try {
-            $sshHost = ([string]$settings.ssh.host).Trim()
-            $sshPort = [int]$settings.ssh.port
-            $remotePort = [int]$settings.ssh.remote_port
-            if ($sshHost -notmatch '^[a-zA-Z0-9][a-zA-Z0-9._-]*$' -or
-                $sshPort -lt 1 -or $sshPort -gt 65535 -or $remotePort -lt 1 -or $remotePort -gt 65535) {
-                throw 'Invalid SSH hostname or port in config.json.'
-            }
-            $sshPath = Join-Path $env:SystemRoot 'System32\OpenSSH\ssh.exe'
-            $sshLog = Join-Path $PSScriptRoot "$logDirectory\ssh.log"
-            $forward = "127.0.0.1:${remotePort}:127.0.0.1:$gatewayPort"
-            Write-Host "Starting SSH reverse forwarding to $sshHost using your Windows OpenSSH profile..."
-            $sshArguments = "-N -T -n -v -p $sshPort -o BatchMode=yes -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -o ConnectTimeout=8 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 -R $forward $sshHost"
-            $sshLogStream = [IO.FileStream]::new($sshLog, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite, 1)
-            $sshProcess = Start-ConsoleHelper $sshPath $sshArguments -CaptureError
-            $sshLogTask = $sshProcess.StandardError.BaseStream.CopyToAsync($sshLogStream)
-            $forwardingReady = $false
-            $deadline = (Get-Date).AddSeconds(12)
-            while (-not $sshProcess.HasExited -and (Get-Date) -lt $deadline) {
-                if (Test-SSHForwardReady $sshLog $remotePort) {
-                    $forwardingReady = $true
-                    break
-                }
-                Start-Sleep -Milliseconds 250
-            }
-            if (-not $forwardingReady) { throw "SSH forwarding was not confirmed. See $sshLog" }
-            Write-Host "SSH reverse forwarding ready on ${sshHost}:$remotePort (loopback)."
-        } catch {
-            Stop-ConsoleHelper $sshProcess
-            Write-Warning $_.Exception.Message
-            Write-Host 'The local UART Gateway is available.'
-        }
+        $sshConnection = Start-SSHForward $settings.ssh $gatewayPort (Join-Path $PSScriptRoot "$logDirectory\ssh.log")
     }
 
     Write-Host 'Leave this window open while using the Gateway. The local terminal takes exclusive control of UART.'
     Write-Host 'Use Ctrl+] to leave the local terminal and return to this menu.'
     do {
         if ($gatewayProcess.HasExited) { throw 'The Gateway process exited. Check the log before restarting.' }
-        $choice = Read-Host '[S] Status  [T] Local terminal  [C] Confirm shell ready for exec  [Q] Stop'
-        switch ($choice.Trim().ToUpperInvariant()) {
+        $choice = (Read-Host '[S] Status  [T] Local terminal  [C] Confirm shell ready for exec  [R] Retry SSH  [Q] Stop').Trim().ToUpperInvariant()
+        switch ($choice) {
             'S' {
                 & $clientPath status
-                if ($sshProcess -and $sshProcess.HasExited) { Write-Warning 'SSH reverse forwarding is stopped.' }
+                if ($settings.ssh.enabled -and (-not $sshConnection -or $sshConnection.Process.HasExited)) {
+                    Write-Warning 'SSH reverse forwarding is stopped. Select R to retry.'
+                }
             }
             'T' { & $clientPath terminal }
             'C' {
@@ -140,21 +162,24 @@ try {
                     & $clientPath terminal --shell-ready
                 }
             }
+            'R' {
+                if (-not $settings.ssh.enabled) {
+                    Write-Warning 'SSH reverse forwarding is disabled in config.json.'
+                } elseif ($sshConnection -and -not $sshConnection.Process.HasExited) {
+                    Write-Host 'SSH reverse forwarding is already running.'
+                } else {
+                    Stop-SSHForward $sshConnection
+                    $sshRetries++
+                    $retryLog = Join-Path $PSScriptRoot "$logDirectory\ssh-retry-$sshRetries.log"
+                    $sshConnection = Start-SSHForward $settings.ssh $gatewayPort $retryLog
+                }
+            }
         }
-    } until ($choice.Trim().ToUpperInvariant() -eq 'Q')
+    } until ($choice -eq 'Q')
 } catch {
     [Console]::Error.WriteLine($_.Exception.Message)
     exit 1
 } finally {
-    Stop-ConsoleHelper $sshProcess
+    Stop-SSHForward $sshConnection
     Stop-ConsoleHelper $gatewayProcess
-    if ($sshLogStream) {
-        try {
-            if ($sshLogTask -and -not $sshLogTask.Wait(5000)) { Write-Warning 'SSH log did not finish flushing.' }
-        } catch {
-            Write-Warning $_.Exception.Message
-        } finally {
-            $sshLogStream.Dispose()
-        }
-    }
 }
