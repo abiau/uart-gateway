@@ -51,6 +51,8 @@ uart-client --host 127.0.0.1 --port 18082 status
 
 ### Help 與 AI Agent
 
+在 d3s1 使用 Client 時，可以參閱部署、連線故障處理及提供給 AI Agent 的 JSON Help。[Client 使用說明](client/README.md)
+
 ```sh
 uart-client --help
 uart-client exec --help
