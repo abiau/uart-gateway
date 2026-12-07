@@ -257,7 +257,7 @@ UART 正在執行另一次寫入時，中斷回覆 `tx_busy`，不排隊；中�
 - Timeout、Client Ctrl+C 或 Tunnel 斷線不等於設備命令停止。Server 保留命令鎖與解析器，繼續接收 UART；不重送、不自動送 Ctrl+C。需要中斷時明確執行 interrupt。
 - 使用 status 查詢原命令，核對 `id`。之後收到原命令的完成 Marker，Server 更新結果並解除鎖。
 - 可先明確執行 interrupt，再用 status 等待原命令完成。若一直沒有完成標記，後續 exec 一律拒絕；先由人確認設備、原命令已結束及 Shell 可用，再手動重啟 Server。
-- UART 故障或部分寫入會標記結果不明並拒絕新命令；修復連線、確認設備狀態後重啟，不自動重開 COM。
+- Windows COM 每次寫入的期限為一秒。驅動回報部分成功時，Gateway 只接著寫其餘 bytes，每筆 TX 最多呼叫驅動三次。若驅動回報零 bytes，或達到上限仍未寫完，`exec` 會在命令剩餘時間內最多等一秒，讓 Shell 用本次的開始標記確認已收到命令。未取得確認的短寫入或驅動回報錯誤會封鎖後續寫入。修復連線、確認設備狀態後重啟。
 - 重啟 Server 會遺失記憶體中的結果與命令鎖，**不會停止 IPCam 上的命令**，不能藉由重啟證明可以執行下一條命令。
 
 ## TCP 協定與 Log
@@ -279,7 +279,7 @@ hello 回覆 `{"type":"hello","features":["cwd","terminal"]}`，不寫 UART；�
 
 terminal 先回覆 `{"type":"terminal","id":"...","newline":"cr","log_redacted":true}`，之後同一連線雙向傳送。Client 必須等到此回覆後才送 `{"op":"terminal_write","data_b64":"..."}`，Server 回覆 `terminal_tx`／`accepted_bytes`，並持續推送 RX。`{"op":"terminal_close"}` 離開互動連線；只接受這兩種終端操作，不能切換成 exec。`terminal_ready` 是獨立的明確人工確認操作。Slow terminal 的 RX 佇列同樣有 128 筆上限，溢位會撤銷寫入並中斷連線，UART Reader 繼續接收。
 
-預設 Log 為 `logs/uart.ndjson`，每檔約 5 MiB，保留三份輪替備份。記錄 UTC 時間、遞增序號、方向及 Base64 原始資料；`tx` 是送出嘗試，`tx_result.accepted_bytes` 才是 Driver 回報接受量，兩者都不能代替 Shell 完成標記。寫入例外可能無法得知接受了多少 bytes，一律結果不明。
+預設 Log 為 `logs/uart.ndjson`，每檔約 5 MiB，保留三份輪替備份。記錄 UTC 時間、遞增序號、方向及 Base64 原始資料。每筆 `tx` 對應一筆 `tx_result`，其中 `requested_bytes` 是預期寫入量，`accepted_bytes` 是 Driver 回報的累計接受量，`write_attempts` 是呼叫 Driver 的次數。短寫入由本次 Shell 開始標記確認時，另記 `confirmed_by_shell=true`。設備是否執行完成仍以 Shell 完成標記為準。
 
 可用 `--log 路徑` 調整。Log 寫入失敗會反映於 status 的 `log_error`，UART 接收仍繼續，但紀錄不再視為完整。Log 可能包含命令、輸出與機密；`logs/` 不納入 Git。
 

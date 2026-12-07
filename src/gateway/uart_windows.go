@@ -51,7 +51,7 @@ func scanPorts() ([]portInfo, error) {
 	return ports, nil
 }
 
-// Windows COM 設定使用驅動程式讀寫期限，寫入失敗後不重送資料。
+// Windows COM 使用驅動程式的讀寫期限。
 type windowsUART struct {
 	handle  windows.Handle
 	mu      sync.Mutex
@@ -122,7 +122,9 @@ func (p *windowsUART) transfer(data []byte, write bool) (int, error) {
 		err = windows.ReadFile(p.handle, data, &count, &request)
 	}
 	p.mu.Unlock()
-	if err == windows.ERROR_IO_PENDING {
+	if err == windows.ERROR_IO_PENDING || (write && err == nil) {
+		// 重疊寫入的 byte 數以完成結果為準，包括 WriteFile 立即完成的狀況。
+		count = 0
 		err = windows.GetOverlappedResult(p.handle, &request, &count, true)
 	}
 	runtime.KeepAlive(data)

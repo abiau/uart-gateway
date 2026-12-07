@@ -2,8 +2,14 @@ package factory
 
 import (
 	"bufio"
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -126,6 +132,127 @@ func (u *slowWriteUART) Write(b []byte) (int, error) {
 		return n, err
 	case <-u.done:
 		return 0, net.ErrClosed
+	}
+}
+
+type uartWriteStep struct {
+	limit int
+	err   error
+}
+
+type partialWriteUART struct {
+	*fakeUART
+	steps []uartWriteStep
+}
+
+func (u *partialWriteUART) Write(data []byte) (int, error) {
+	if len(u.steps) == 0 {
+		return u.fakeUART.Write(data)
+	}
+	step := u.steps[0]
+	u.steps = u.steps[1:]
+	n, err := u.fakeUART.Write(data[:min(step.limit, len(data))])
+	if err != nil {
+		return n, err
+	}
+	return n, step.err
+}
+
+func TestExecUARTPartialWrites(t *testing.T) {
+	for _, test := range []struct {
+		name          string
+		steps         []uartWriteStep
+		accepted      []int
+		shellConfirms bool
+		fault         error
+	}{
+		{name: "continues from first unwritten byte", steps: []uartWriteStep{{limit: 512}, {limit: 256}}, accepted: []int{512, 256, -1}},
+		{name: "matching shell marker confirms zero driver count", steps: []uartWriteStep{{}}, accepted: []int{0}, shellConfirms: true},
+		{name: "echo and another execution marker do not confirm zero count", steps: []uartWriteStep{{}}, accepted: []int{0}, fault: io.ErrShortWrite},
+		{name: "stops on zero progress", steps: []uartWriteStep{{limit: 512}, {}}, accepted: []int{512, 0}, fault: io.ErrShortWrite},
+		{name: "stops on driver error", steps: []uartWriteStep{{limit: 512}, {limit: 256, err: io.ErrClosedPipe}}, accepted: []int{512, 256}, fault: io.ErrClosedPipe},
+		{name: "bounds repeated short writes", steps: []uartWriteStep{{limit: 512}, {limit: 256}, {limit: 128}}, accepted: []int{512, 256, 128}, fault: io.ErrShortWrite},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			uart := &partialWriteUART{
+				fakeUART: &fakeUART{rx: make(chan []byte, 1), tx: make(chan []byte, 8), done: make(chan struct{})},
+				steps:    test.steps,
+			}
+			log, err := openLog(filepath.Join(t.TempDir(), "uart.ndjson"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			g := startGateway(uart, testListener(t), log, "COM3", 115200, "cr")
+			t.Cleanup(g.close)
+			addr := g.listener.Addr().String()
+			_, monitor := request(t, addr, frame{"op": "monitor"})
+			expectFrame(t, monitor, "monitor")
+			command := "printf %s '" + strings.Repeat("YWJj", 768) + "' >> /mnt/ramdisk/transfer-test"
+			_, execution := request(t, addr, frame{"op": "exec", "command": command})
+			tx := expectFrame(t, monitor, "tx")
+			id := tx.text("id")
+			payload, err := base64.StdEncoding.DecodeString(tx.text("data_b64"))
+			if err != nil || id == "" {
+				t.Fatalf("invalid exec TX for %s: %v", id, err)
+			}
+			offset := 0
+			for _, size := range test.accepted {
+				if size == -1 {
+					size = len(payload) - offset
+				}
+				if part := expectBytes(t, uart.fakeUART); !bytes.Equal(part, payload[offset:offset+size]) {
+					t.Fatalf("unexpected UART data at offset %d (got %d bytes, want %d)", offset, len(part), size)
+				}
+				offset += size
+			}
+			if offset == 0 {
+				markerID := strings.Repeat("0", len(id))
+				if test.shellConfirms {
+					markerID = id
+				}
+				echo := append(bytes.Clone(payload), []byte("\r\n__UART_BEGIN_"+markerID+"__\r\n")...)
+				uart.rx <- echo
+				expectFrame(t, monitor, "rx")
+			}
+			result := expectFrame(t, monitor, "tx_result")
+			confirmed, _ := result["confirmed_by_shell"].(bool)
+			if result["id"] != id || result["accepted_bytes"] != json.Number(strconv.Itoa(offset)) ||
+				result["requested_bytes"] != json.Number(strconv.Itoa(len(payload))) ||
+				result["write_attempts"] != json.Number(strconv.Itoa(len(test.accepted))) || confirmed != test.shellConfirms {
+				t.Fatal(result)
+			}
+			if reply := expectFrame(t, execution, "accepted"); reply["id"] != id {
+				t.Fatal(reply)
+			}
+			select {
+			case extra := <-uart.tx:
+				t.Fatalf("unexpected extra UART write of %d bytes", len(extra))
+			default:
+			}
+			if test.fault != nil {
+				if event := expectFrame(t, monitor, "error"); event["error"] != "uart_error" || !strings.Contains(event.text("message"), test.fault.Error()) {
+					t.Fatal(event)
+				}
+				if reply := expectFrame(t, execution, "result"); reply["state"] != "unknown" || reply["reason"] != "uart_error" {
+					t.Fatal(reply)
+				}
+				_, next := request(t, addr, frame{"op": "exec", "command": "pwd"})
+				if reply := expectFrame(t, next, "error"); reply["error"] != "uart_unavailable" {
+					t.Fatal(reply)
+				}
+				return
+			}
+			markers := "\n__UART_END_" + id + "__:0\n"
+			if !test.shellConfirms {
+				markers = "\n__UART_BEGIN_" + id + "__" + markers
+			}
+			uart.rx <- []byte(markers)
+			expectFrame(t, monitor, "rx")
+			expectFrame(t, monitor, "completed")
+			if reply := expectFrame(t, execution, "result"); reply["state"] != "completed" || reply["exit_code"] != json.Number("0") {
+				t.Fatal(reply)
+			}
+		})
 	}
 }
 

@@ -16,18 +16,26 @@ import (
 )
 
 type execution struct {
-	id, reason string
-	request    execRequest
-	parser     markers
-	deadline   time.Time
-	changed    chan struct{}
-	interrupt  bool
+	id, reason    string
+	request       execRequest
+	parser        markers
+	deadline      time.Time
+	changed       chan struct{}
+	writeEvidence chan struct{}
+	interrupt     bool
 }
 
 func (e *execution) notify() {
 	select {
 	case e.changed <- struct{}{}:
 	default:
+	}
+}
+
+func (e *execution) signalWriteEvidence() {
+	if e.writeEvidence != nil {
+		close(e.writeEvidence)
+		e.writeEvidence = nil
 	}
 }
 
@@ -186,6 +194,7 @@ func (g *gateway) fail(err error) {
 	g.fault = err
 	if g.active != nil && !g.active.parser.done {
 		g.active.reason = "uart_error"
+		g.active.signalWriteEvidence()
 		g.active.notify()
 	}
 	g.event("error", frame{"error": "uart_error", "message": err.Error()})
@@ -212,6 +221,9 @@ func (g *gateway) readUART() {
 			g.event("rx", frame{"data_b64": b64(data[:n])})
 			if e := g.active; e != nil && g.fault == nil && !e.parser.done {
 				e.parser.feed(data[:n])
+				if e.parser.started {
+					e.signalWriteEvidence()
+				}
 				if e.parser.done {
 					e.reason = ""
 					if !g.writing {
@@ -286,19 +298,74 @@ func (g *gateway) status() frame {
 		"monitor_count": monitors, "last_execution": last, "terminal_id": terminalID, "log_redacted": g.privateLog}
 }
 
+const maxUARTWriteAttempts = 3
+
+// 只能在持有 mu 時呼叫。等待 Shell 以本次 ID 確認已讀到完整命令列。
+func (g *gateway) confirmExecWrite(e *execution) bool {
+	if e.parser.started {
+		return true
+	}
+	wait := min(time.Until(e.deadline), time.Second)
+	if wait <= 0 || g.fault != nil {
+		return false
+	}
+	evidence := make(chan struct{})
+	e.writeEvidence = evidence
+	timer := time.NewTimer(wait)
+	g.mu.Unlock()
+	select {
+	case <-evidence:
+	case <-timer.C:
+	case <-g.done:
+	}
+	timer.Stop()
+	g.mu.Lock()
+	e.writeEvidence = nil
+	return e.parser.started
+}
+
 // 先在 mu 下取得寫入權，再呼叫 transmit。UART 讀取可在寫入期間繼續。
 func (g *gateway) transmit(data []byte, id any, action string) (int, error) {
-	n, err := g.uart.Write(data)
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	result := frame{"id": id, "accepted_bytes": n}
+	var e *execution
+	if action == "" {
+		e = g.active
+	}
+	var n, attempts int
+	var err error
+	for attempts < maxUARTWriteAttempts && n < len(data) {
+		if g.fault != nil {
+			err = g.fault
+			break
+		}
+		g.mu.Unlock()
+		written, writeErr := g.uart.Write(data[n:])
+		g.mu.Lock()
+		attempts++
+		if written < 0 || written > len(data)-n {
+			err = fmt.Errorf("invalid UART write count: %d for %d bytes", written, len(data)-n)
+			break
+		}
+		n += written
+		err = writeErr
+		// 只有明確回報部分成功才可接著送剩餘 bytes。
+		if err != nil || written == 0 || (e != nil && e.parser.started) {
+			break
+		}
+	}
+	result := frame{"id": id, "accepted_bytes": n, "requested_bytes": len(data), "write_attempts": attempts}
 	if action != "" {
 		result["action"] = action
 	}
-	g.event("tx_result", result)
 	if err == nil && n != len(data) {
-		err = io.ErrShortWrite
+		if e != nil && g.confirmExecWrite(e) {
+			result["confirmed_by_shell"] = true
+		} else {
+			err = fmt.Errorf("%w: %d/%d bytes after %d write attempts", io.ErrShortWrite, n, len(data), attempts)
+		}
 	}
+	g.event("tx_result", result)
 	if err != nil {
 		g.fail(err)
 	}
