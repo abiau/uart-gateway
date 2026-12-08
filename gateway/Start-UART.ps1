@@ -1,5 +1,32 @@
 $ErrorActionPreference = 'Stop'
 
+function Select-UARTPort {
+    param($Settings)
+
+    $configuredPort = ([string]$Settings.port).Trim().ToUpperInvariant()
+    if ($configuredPort) {
+        if ($configuredPort -notmatch '^COM[1-9][0-9]*$') { throw 'Invalid uart.port in config.json.' }
+        return $configuredPort
+    }
+    if ($Settings.usb_serial_number) {
+        throw 'Set uart.port to the current COM port before using this launcher.'
+    }
+
+    $ports = @([IO.Ports.SerialPort]::GetPortNames() | ForEach-Object { $_.ToUpperInvariant() } |
+        Where-Object { $_ -match '^COM[1-9][0-9]*$' } | Sort-Object { $_.Length }, { $_ } -Unique)
+    if ($ports.Count -eq 0) { throw 'No COM ports detected. Connect a USB-UART adapter and try again.' }
+    if ($ports.Count -eq 1) { return $ports[0] }
+
+    while ($true) {
+        $inputPort = Read-Host "Select COM port ($($ports -join ', ')) or Q to quit"
+        if ($null -eq $inputPort) { return }
+        $choice = $inputPort.Trim().ToUpperInvariant()
+        if ($choice -eq 'Q') { return }
+        if ($choice -in $ports) { return $choice }
+        Write-Warning 'Enter a COM port from the list.'
+    }
+}
+
 function Start-ConsoleHelper {
     param([string]$Path, [string]$Arguments, [switch]$CaptureError)
 
@@ -106,14 +133,6 @@ try {
     }
 
     $settings = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'config.json') -Raw | ConvertFrom-Json
-    $comPort = ([string]$settings.uart.port).Trim().ToUpperInvariant()
-    if (-not $comPort) {
-        if ($settings.uart.usb_serial_number) {
-            throw 'Set uart.port to the current COM port before using this launcher.'
-        }
-        $comPort = 'COM5'
-    }
-    if ($comPort -notmatch '^COM[1-9][0-9]*$') { throw 'Invalid uart.port in config.json.' }
     $baud = [int]$settings.uart.baud
     $newline = [string]$settings.uart.newline
     if ($baud -le 0 -or $newline -cnotin @('cr', 'lf', 'crlf')) {
@@ -123,6 +142,9 @@ try {
     if (Get-NetTCPConnection -LocalPort $gatewayPort -State Listen -ErrorAction SilentlyContinue) {
         throw "Local port $gatewayPort is already in use. Close the existing Gateway first."
     }
+    $comPort = Select-UARTPort $settings.uart
+    if (-not $comPort) { exit 0 }
+
     $runName = (Get-Date -Format 'yyyyMMdd-HHmmss') + "-$PID"
     $logDirectory = "logs\$runName"
     New-Item -Path (Join-Path $PSScriptRoot $logDirectory) -ItemType Directory | Out-Null
@@ -148,6 +170,7 @@ try {
     Write-Host 'Use Ctrl+] to leave the local terminal and return to this menu.'
     do {
         if ($gatewayProcess.HasExited) { throw 'The Gateway process exited. Check the log before restarting.' }
+        Write-Host "[$comPort] " -ForegroundColor Cyan -NoNewline
         $choice = (Read-Host '[S] Status  [T] Local terminal  [C] Confirm shell ready for exec  [R] Retry SSH  [Q] Stop').Trim().ToUpperInvariant()
         switch ($choice) {
             'S' {
