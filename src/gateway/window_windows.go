@@ -210,7 +210,7 @@ func (w *stationWindow) onUpdate() {
 }
 
 func runStation(ctx context.Context, base string, settings config, port string, retry <-chan struct{}, report func(string, string)) {
-	g, err := openGateway(localAddress, filepath.Join(base, "logs", "uart.ndjson"), port,
+	g, err := openGateway(localAddress, filepath.Join(base, "logs", "uart.ndjson"), "", port,
 		settings.UART.Baud, settings.UART.Newline, openUART)
 	if err != nil {
 		report("uart", err.Error())
@@ -248,8 +248,8 @@ func runStation(ctx context.Context, base string, settings config, port string, 
 			g.mu.Lock()
 			if g.fault != nil {
 				issue = "UART 故障 · " + g.fault.Error()
-			} else if g.log.err != nil {
-				issue = "UART 紀錄寫入失敗 · " + g.log.err.Error()
+			} else if err := g.logFailure(); err != nil {
+				issue = "UART 紀錄寫入失敗 · " + err.Error()
 			}
 			g.mu.Unlock()
 			if issue != "" && issue != previous {

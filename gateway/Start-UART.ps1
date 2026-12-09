@@ -28,7 +28,7 @@ function Select-UARTPort {
 }
 
 function Start-ConsoleHelper {
-    param([string]$Path, [string]$Arguments, [switch]$CaptureError)
+    param([string]$Path, [string]$Arguments, [switch]$CaptureError, [switch]$RedirectInput)
 
     # Keep the helpers attached to this console so closing it also closes them.
     $start = New-Object System.Diagnostics.ProcessStartInfo
@@ -37,13 +37,18 @@ function Start-ConsoleHelper {
     $start.WorkingDirectory = $PSScriptRoot
     $start.UseShellExecute = $false
     $start.RedirectStandardError = $CaptureError.IsPresent
+    $start.RedirectStandardInput = $RedirectInput.IsPresent
     [System.Diagnostics.Process]::Start($start)
 }
 
 function Stop-ConsoleHelper {
-    param([System.Diagnostics.Process]$Process)
+    param([System.Diagnostics.Process]$Process, [switch]$CloseInput)
 
     if ($Process -and -not $Process.HasExited) {
+        if ($CloseInput) {
+            try { $Process.StandardInput.Close() } catch { Write-Warning $_.Exception.Message }
+            if ($Process.WaitForExit(5000)) { return }
+        }
         Stop-Process -InputObject $Process -ErrorAction SilentlyContinue
         if (-not $Process.WaitForExit(5000)) { Write-Warning "Could not stop process $($Process.Id)." }
     }
@@ -146,9 +151,10 @@ try {
     if (-not $comPort) { exit 0 }
 
     $runName = (Get-Date -Format 'yyyyMMdd-HHmmss') + "-$PID"
-    $logDirectory = "logs\$runName"
+    $logDirectory = "logs\$comPort\$runName"
     New-Item -Path (Join-Path $PSScriptRoot $logDirectory) -ItemType Directory | Out-Null
-    $gatewayProcess = Start-ConsoleHelper $serverPath "--serial $comPort --baud $baud --newline $newline --log $logDirectory\uart.ndjson"
+    $gatewayArguments = "--serial $comPort --baud $baud --newline $newline --log $logDirectory\uart.ndjson --monitor-log $logDirectory\monitor.log --stop-on-stdin-close"
+    $gatewayProcess = Start-ConsoleHelper $serverPath $gatewayArguments -RedirectInput
 
     $gatewayReady = $false
     $deadline = (Get-Date).AddSeconds(8)
@@ -168,6 +174,7 @@ try {
 
     Write-Host 'Leave this window open while using the Gateway. The local terminal takes exclusive control of UART.'
     Write-Host 'Use Ctrl+] to leave the local terminal and return to this menu.'
+    Write-Host "Monitor log: $logDirectory\monitor.log"
     do {
         if ($gatewayProcess.HasExited) { throw 'The Gateway process exited. Check the log before restarting.' }
         Write-Host "[$comPort] " -ForegroundColor Cyan -NoNewline
@@ -204,5 +211,5 @@ try {
     exit 1
 } finally {
     Stop-SSHForward $sshConnection
-    Stop-ConsoleHelper $gatewayProcess
+    Stop-ConsoleHelper $gatewayProcess -CloseInput
 }

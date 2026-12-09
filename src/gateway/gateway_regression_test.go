@@ -96,7 +96,7 @@ func TestSlowUARTWriteKeepsReceivingAndBlocksOtherWriters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g := startGateway(uart, testListener(t), log, "COM3", 115200, "cr")
+	g := startGateway(uart, testListener(t), log, nil, "COM3", 115200, "cr")
 	t.Cleanup(g.close)
 	addr := g.listener.Addr().String()
 	_, monitor := request(t, addr, frame{"op": "monitor"})
@@ -182,7 +182,7 @@ func TestExecUARTPartialWrites(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			g := startGateway(uart, testListener(t), log, "COM3", 115200, "cr")
+			g := startGateway(uart, testListener(t), log, nil, "COM3", 115200, "cr")
 			t.Cleanup(g.close)
 			addr := g.listener.Addr().String()
 			_, monitor := request(t, addr, frame{"op": "monitor"})

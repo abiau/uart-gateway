@@ -61,7 +61,7 @@ type windowsUART struct {
 
 // RunServer runs the Windows console server until ctx is cancelled.
 func RunServer(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	return runServer(ctx, args, stdout, stderr, openUART)
+	return runServer(ctx, args, os.Stdin, stdout, stderr, openUART)
 }
 
 func openUART(name string, baud int) (io.ReadWriteCloser, error) {

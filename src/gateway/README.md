@@ -32,7 +32,7 @@ uart-client status
 uart-client monitor
 ```
 
-工位會寫入 `gateway/logs/uart.ndjson`。SSH 連線建立後若中斷，程式等待五秒後嘗試重連，並保留本機 Gateway 的命令追蹤。若 SSH 顯示失敗，處理原因後可按「重連 SSH」。
+工位會寫入 `gateway/logs/uart.ndjson`，並在 `gateway/logs/COMn/` 為每次連線建立 `monitor.log`。SSH 連線建立後若中斷，程式等待五秒後嘗試重連，並保留本機 Gateway 的命令追蹤。若 SSH 顯示失敗，處理原因後可按「重連 SSH」。
 
 ## 維護用命令列 Server
 
@@ -66,3 +66,5 @@ go -C src/client build -trimpath -o ../../gateway/uart-client.exe ./cmd/uart-cli
 SSH 使用目前 Windows 帳號的 OpenSSH 設定及金鑰，請先確認已能透過該設定連到 `ssh.host`。SSH 連線失敗或中斷後，按 `R` 可重試，同時保留現有的 UART Gateway。每次重試的紀錄都會另存為 `ssh-retry-N.log`。
 
 保留選單視窗即可讓遠端 Client 連線。按 `T` 可進入本機 UART 終端，按 `Ctrl+]` 返回選單。離開終端後，若要恢復 `exec`，先確認設備 Shell 已登入且閒置，再用 `C` 確認。按 `Q` 停止 Gateway 和 SSH。
+
+啟動時會顯示 `logs\COMn\啟動時間-PID\monitor.log` 的位置。檔案記錄該次 COM 連線的 Monitor 文字與設備在 `T` 終端顯示的內容，每行帶毫秒時間戳。互動時未回顯的按鍵不會寫入文字檔。[Monitor 文字日誌](../../README.md#monitor-文字日誌)

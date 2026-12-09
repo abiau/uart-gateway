@@ -204,7 +204,7 @@ func (m *markers) feed(data []byte) {
 		}
 		if suffix, found := bytes.CutPrefix(m.pending, m.end); found {
 			digits := bytes.TrimSuffix(bytes.TrimSuffix(suffix, []byte("\n")), []byte("\r"))
-			if len(digits) <= 3 && bytes.IndexFunc(digits, func(r rune) bool { return r < '0' || r > '9' }) < 0 {
+			if validExitDigits(digits) {
 				if b != '\n' {
 					continue
 				}
@@ -220,6 +220,10 @@ func (m *markers) feed(data []byte) {
 		m.pending = m.pending[:0]
 		m.lineStart = b == '\n'
 	}
+}
+
+func validExitDigits(digits []byte) bool {
+	return len(digits) <= 3 && bytes.IndexFunc(digits, func(r rune) bool { return r < '0' || r > '9' }) < 0
 }
 
 func (m *markers) finish(code int) {

@@ -22,15 +22,19 @@ func TestConsoleServerLifecycle(t *testing.T) {
 	defer cancel()
 	ready, stdout := io.Pipe()
 	defer ready.Close()
+	stdin, parent := io.Pipe()
+	defer stdin.Close()
+	defer parent.Close()
 	var stderr bytes.Buffer
 	uart := &fakeUART{rx: make(chan []byte, 1), tx: make(chan []byte, 1), done: make(chan struct{})}
 	logPath := filepath.Join(t.TempDir(), "custom log.ndjson")
+	monitorPath := filepath.Join(filepath.Dir(logPath), "monitor.log")
 	done := make(chan int, 1)
 	go func() {
 		defer stdout.Close()
 		args := []string{"--host", "127.0.0.1", "--port", "0", "--serial", "com7",
-			"--baud", "57600", "--newline", "crlf", "--log", logPath}
-		done <- runServer(ctx, args, stdout, &stderr, func(port string, baud int) (io.ReadWriteCloser, error) {
+			"--baud", "57600", "--newline", "crlf", "--log", logPath, "--monitor-log", monitorPath, "--stop-on-stdin-close"}
+		done <- runServer(ctx, args, stdin, stdout, &stderr, func(port string, baud int) (io.ReadWriteCloser, error) {
 			if port != "COM7" || baud != 57600 {
 				return nil, errors.New("wrong UART settings")
 			}
@@ -50,11 +54,36 @@ func TestConsoleServerLifecycle(t *testing.T) {
 	if greeting := expectFrame(t, terminal, "terminal"); greeting["newline"] != "crlf" {
 		t.Fatal(greeting)
 	}
+	secret := []byte("not-echoed-by-device")
+	if err := sendFrame(conn, frame{"op": "terminal_write", "data_b64": b64(secret)}); err != nil {
+		t.Fatal(err)
+	}
+	if sent := expectBytes(t, uart); !bytes.Equal(sent, secret) {
+		t.Fatalf("UART received %q", sent)
+	}
+	expectTerminalFrame(t, terminal, "terminal_tx")
+	uart.rx <- []byte("visible terminal output\r\n")
+	expectTerminalFrame(t, terminal, "rx")
 	if err := sendFrame(conn, frame{"op": "terminal_close"}); err != nil {
 		t.Fatal(err)
 	}
 	expectTerminalFrame(t, terminal, "terminal_closed")
-	cancel()
+	uart.rx <- []byte("output before stop\r\nfinal prompt # ")
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		data, err := os.ReadFile(monitorPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(data, []byte("output before stop\n")) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("gateway did not receive the final prompt")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	_ = parent.Close()
 	if code := <-done; code != 0 || stderr.Len() != 0 {
 		t.Fatalf("exit=%d stderr=%s", code, &stderr)
 	}
@@ -65,6 +94,12 @@ func TestConsoleServerLifecycle(t *testing.T) {
 	}
 	if _, err := os.Stat(logPath); err != nil {
 		t.Fatal(err)
+	}
+	transcript, err := os.ReadFile(monitorPath)
+	if err != nil || bytes.Contains(transcript, secret) || !bytes.Contains(transcript, []byte("visible terminal output")) ||
+		!bytes.Contains(transcript, []byte("[Terminal opened]")) ||
+		!bytes.Contains(transcript, []byte("[Terminal closed]")) || !bytes.HasSuffix(transcript, []byte("final prompt # \n")) {
+		t.Fatalf("monitor log on launcher exit: %q, %v", transcript, err)
 	}
 	if conn, err := net.DialTimeout("tcp4", address, time.Second); err == nil {
 		_ = conn.Close()
@@ -87,7 +122,7 @@ func TestConsoleServerStartupFailures(t *testing.T) {
 		{[]string{"--port", "0"}, 2, "COM already open"},
 	} {
 		var stderr bytes.Buffer
-		if code := runServer(t.Context(), tc.args, io.Discard, &stderr, open); code != tc.code || !strings.Contains(stderr.String(), tc.want) {
+		if code := runServer(t.Context(), tc.args, nil, io.Discard, &stderr, open); code != tc.code || !strings.Contains(stderr.String(), tc.want) {
 			t.Fatalf("%v: code=%d stderr=%s", tc.args, code, &stderr)
 		}
 	}
@@ -96,7 +131,7 @@ func TestConsoleServerStartupFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 	uart := &fakeUART{done: make(chan struct{})}
-	_, err := openGateway("127.0.0.1:0", filepath.Join(parent, "log.ndjson"), "COM3", 115200, "cr",
+	_, err := openGateway("127.0.0.1:0", filepath.Join(parent, "log.ndjson"), "", "COM3", 115200, "cr",
 		func(string, int) (io.ReadWriteCloser, error) { return uart, nil })
 	if err == nil {
 		t.Fatal("log setup unexpectedly succeeded")

@@ -68,7 +68,7 @@ func testGateway(t *testing.T) (*gateway, *fakeUART) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g := startGateway(uart, testListener(t), log, "COM37", 115200, "cr")
+	g := startGateway(uart, testListener(t), log, nil, "COM37", 115200, "cr")
 	t.Cleanup(g.close)
 	return g, uart
 }

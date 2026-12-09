@@ -49,7 +49,7 @@ func checkHardwarePort(t *testing.T, port string) {
 	}
 	logPath := filepath.Join(logDir, "uart.ndjson")
 	t.Logf("UART 紀錄 %s", logPath)
-	g, err := openGateway(net.JoinHostPort("127.0.0.1", *smokeTCPPort), logPath, port, 115200, "cr", openUART)
+	g, err := openGateway(net.JoinHostPort("127.0.0.1", *smokeTCPPort), logPath, "", port, 115200, "cr", openUART)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -66,16 +66,17 @@ type terminal struct {
 }
 
 type gateway struct {
-	mu       sync.Mutex
-	workers  sync.WaitGroup
-	done     chan struct{}
-	listener net.Listener
-	clients  map[net.Conn]struct{}
-	log      *trafficLog
-	uart     io.ReadWriteCloser
-	port     string
-	baud     int
-	newline  string
+	mu         sync.Mutex
+	workers    sync.WaitGroup
+	done       chan struct{}
+	listener   net.Listener
+	clients    map[net.Conn]struct{}
+	log        *trafficLog
+	transcript *monitorLog
+	uart       io.ReadWriteCloser
+	port       string
+	baud       int
+	newline    string
 
 	seq            uint64
 	lastRX         string
@@ -88,8 +89,8 @@ type gateway struct {
 	subscribers    map[*subscriber]struct{}
 }
 
-func startGateway(uart io.ReadWriteCloser, listener net.Listener, log *trafficLog, port string, baud int, newline string) *gateway {
-	g := &gateway{uart: uart, listener: listener, log: log, port: port, baud: baud, newline: newline,
+func startGateway(uart io.ReadWriteCloser, listener net.Listener, log *trafficLog, transcript *monitorLog, port string, baud int, newline string) *gateway {
+	g := &gateway{uart: uart, listener: listener, log: log, transcript: transcript, port: port, baud: baud, newline: newline,
 		done: make(chan struct{}), clients: make(map[net.Conn]struct{}), subscribers: make(map[*subscriber]struct{})}
 	g.workers.Go(g.readUART)
 	g.workers.Go(g.accept)
@@ -106,6 +107,9 @@ func (g *gateway) close() {
 	}
 	g.mu.Unlock()
 	g.workers.Wait()
+	if g.transcript != nil {
+		g.transcript.close()
+	}
 	g.log.close()
 }
 
@@ -143,9 +147,10 @@ func (g *gateway) accept() {
 }
 
 // 呼叫端持有 mu。磁碟和 Monitor 使用同一個事件順序。
-func (g *gateway) event(kind string, event frame) {
+func (g *gateway) event(kind string, event frame) time.Time {
 	g.seq++
-	event["type"], event["seq"], event["time"] = kind, g.seq, time.Now().UTC().Format(time.RFC3339Nano)
+	at := time.Now()
+	event["type"], event["seq"], event["time"] = kind, g.seq, at.UTC().Format(time.RFC3339Nano)
 	logEvent := event
 	if g.privateLog && (kind == "rx" || kind == "tx" || kind == "tx_result") {
 		logEvent = make(frame, len(event))
@@ -165,6 +170,9 @@ func (g *gateway) event(kind string, event frame) {
 		}
 	}
 	g.log.write(logEvent)
+	if g.transcript != nil {
+		g.transcript.event(at, kind, event)
+	}
 	for sub := range g.subscribers {
 		select {
 		case sub.events <- event:
@@ -172,6 +180,7 @@ func (g *gateway) event(kind string, event frame) {
 			g.drop(sub)
 		}
 	}
+	return at
 }
 
 func (g *gateway) drop(sub *subscriber) {
@@ -217,8 +226,11 @@ func (g *gateway) readUART() {
 		}
 		g.mu.Lock()
 		if n > 0 {
-			g.lastRX = time.Now().UTC().Format(time.RFC3339Nano)
-			g.event("rx", frame{"data_b64": b64(data[:n])})
+			at := g.event("rx", frame{"data_b64": b64(data[:n])})
+			g.lastRX = at.UTC().Format(time.RFC3339Nano)
+			if g.transcript != nil {
+				g.transcript.receive(at, data[:n])
+			}
 			if e := g.active; e != nil && g.fault == nil && !e.parser.done {
 				e.parser.feed(data[:n])
 				if e.parser.started {
@@ -287,8 +299,8 @@ func (g *gateway) status() frame {
 	if g.fault != nil {
 		fault, shell, uart = g.fault.Error(), "uncertain", "error"
 	}
-	if g.log.err != nil {
-		logError = g.log.err.Error()
+	if err := g.logFailure(); err != nil {
+		logError = err.Error()
 	}
 	if g.lastRX != "" {
 		lastRX = g.lastRX
@@ -296,6 +308,14 @@ func (g *gateway) status() frame {
 	return frame{"type": "status", "uart": uart, "features": features, "shell": shell, "port": g.port,
 		"baudrate": g.baud, "uart_error": fault, "last_rx": lastRX, "log_error": logError,
 		"monitor_count": monitors, "last_execution": last, "terminal_id": terminalID, "log_redacted": g.privateLog}
+}
+
+// 呼叫端持有 mu。
+func (g *gateway) logFailure() error {
+	if g.transcript != nil && g.transcript.err != nil {
+		return errors.Join(g.log.err, fmt.Errorf("monitor.log: %w", g.transcript.err))
+	}
+	return g.log.err
 }
 
 const maxUARTWriteAttempts = 3

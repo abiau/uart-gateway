@@ -208,7 +208,7 @@ uart-client exec 'pwd'
 
 `--shell-ready` 是人工對目前狀態的確認，不進入終端、不探測或寫 UART；它恢復 exec 與正常 Log，不還原未知舊命令的 Exit Code。若尚未確定設備狀態，先重新進入 terminal 查看／恢復。Server 不會因看到 Prompt 或離開終端就自動確認。
 
-**帳密與 Log：** 從 terminal 開始到明確 shell-ready 為止，Server Log 的 TX／RX 只保存時間、方向、序號與 byte 數，內容以 `redacted: true` 隱去，避免保存密碼或延遲 Echo。其他 Monitor 也只能看到隱去內容的互動 TX；完整模式顯示 `<互動輸入已隱去，N bytes>`。RX 仍原樣顯示，若設備本身回顯密碼，其他 Monitor 也會看到；此模式不猜測或修改設備的密碼回顯設定。請勿把登入中的 Monitor RX 自行導出至不適合保存帳密的位置。
+**帳密與 Log：** 從 terminal 開始到明確 shell-ready 為止，`uart.ndjson` 的 TX／RX 只保存時間、方向、序號與 byte 數，內容以 `redacted: true` 隱去。其他 Monitor 也只能看到隱去內容的互動 TX；完整模式顯示 `<互動輸入已隱去，N bytes>`。`monitor.log` 記錄設備的 RX 文字，包含設備主動回顯的內容。未回顯的密碼不會出現在文字檔中。分享日誌前請檢查設備是否曾顯示敏感資料。
 
 每次互動寫入最多 4096 bytes，最多一筆未確認 TX，未送鍵盤佇列也最多 4096 bytes。Driver 接受不代表命令完成；寫入失敗、回覆逾時、連線中斷或 RX 佇列溢位都不重送／自動重連。UART 裝置被拔除時需修復後手動重啟，不會藉自動重開 COM 恢復輸入。
 
@@ -218,7 +218,7 @@ uart-client exec 'pwd'
 uart-client status
 ```
 
-輸出 JSON，包括 UART 狀態、COM、Baud Rate、最近 RX 時間、唯讀 Monitor 數、Log 錯誤，以及目前／最近一次命令的結果與輸出。`terminal_id` 是目前互動連線，`log_redacted` 表示 UART 日誌內容是否正在隱去。只保存一筆 exec 結果，不提供跨 Server 重啟的歷史查詢。
+輸出 JSON，包括 UART 狀態、COM、Baud Rate、最近 RX 時間、唯讀 Monitor 數、Log 錯誤，以及目前／最近一次命令的結果與輸出。`terminal_id` 是目前互動連線，`log_redacted` 表示 `uart.ndjson` 是否正在隱去內容。只保存一筆 exec 結果，不提供跨 Server 重啟的歷史查詢。
 
 | Shell 狀態 | 意義 |
 | --- | --- |
@@ -283,7 +283,11 @@ terminal 先回覆 `{"type":"terminal","id":"...","newline":"cr","log_redacted":
 
 可用 `--log 路徑` 調整。Log 寫入失敗會反映於 status 的 `log_error`，UART 接收仍繼續，但紀錄不再視為完整。Log 可能包含命令、輸出與機密；`logs/` 不納入 Git。
 
-互動終端及其未確認恢復期間為例外：TX／RX 日誌內容會隱去，不是完整原始擷取；狀態以 `log_redacted` 明示。
+### Monitor 文字日誌
+
+Gateway 從開啟 COM 埠起就寫入 UTF-8 `monitor.log`。使用 `Start-UART.cmd` 時，路徑為 `gateway/logs/COM5/20261208-143012-1234/monitor.log` 這類依 COM 埠和啟動時間區分的目錄。同次連線的 `uart.ndjson` 也放在同一個目錄。直接啟動 Server 時可用 `--monitor-log` 指定新檔路徑。預設在 `--log` 所在目錄按 COM 埠及啟動時間建立子目錄。
+
+文字檔保留整次連線的記錄，即使 TCP Monitor 沒有連線也會寫入。每行使用 Gateway 的毫秒時間戳，同一行分段收到時取第一段時間，時區寫在檔頭。內容接近精簡 Monitor，包含 exec 原始命令、設備文字、提示符與錯誤。進出互動終端會標記，這段只記錄設備回傳的可見文字。以 `Q` 正常停止時也會寫入當下尚未換行的提示符或輸出。任何一份日誌寫入失敗時，可在 `status` 的 `log_error` 查看。
 
 ## 效能與緩衝
 
