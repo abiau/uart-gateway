@@ -12,8 +12,8 @@ func TestSSHRemotePortConfig(t *testing.T) {
 		json string
 		port int
 	}{
-		{"default", `{"ssh":{"enabled":true,"host":"ubuntu","user":"uart-station"}}`, 18081},
-		{"override", `{"ssh":{"enabled":true,"host":"ubuntu","user":"uart-station","remote_port":18082}}`, 18082},
+		{"default", `{"ssh":{"enabled":true,"host":"ubuntu","user":"uart-station"}}`, 22551},
+		{"override", `{"ssh":{"enabled":true,"host":"ubuntu","user":"uart-station","remote_port":22552}}`, 22552},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "config.json")

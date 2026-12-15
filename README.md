@@ -22,7 +22,7 @@ uart-gateway/
 2. 在 `gateway/keys/` 放入與設定相符的工位私鑰與已核對的 `known_hosts`。
 3. 接上 USB-UART，雙擊 `Start-Gateway.exe`。若畫面要求選擇 COM，選好後按「啟動」。看到 COM 已開啟和 SSH 轉送已建立後，保持視窗開啟。
 
-Win11 的 UART 服務與 Ubuntu 上的 SSH 轉送預設都監聽 `127.0.0.1:18081`。若既有工位的 `config.json` 指定其他 `ssh.remote_port`，請將它改成 `18081`，並同步調整 SSH 主機上的 `PermitListen` 規則（若有）。[工位與 SSH 主機設定](src/gateway/README.md)
+Win11 的 UART 服務與 Ubuntu 上的 SSH 轉送預設都監聽 `127.0.0.1:22551`。若既有工位的 `config.json` 指定其他 `ssh.remote_port`，請將它改成 `22551`，並同步調整 SSH 主機上的 `PermitListen` 規則（若有）。[工位與 SSH 主機設定](src/gateway/README.md)
 
 ## Ubuntu Server 16.04／22.04 Client
 
@@ -39,10 +39,10 @@ uart-client monitor
 uart-client terminal
 ```
 
-Client 預設連線 `127.0.0.1:18081`。若工位使用其他轉送埠，請把 `--port` 放在子指令前。
+Client 預設連線 `127.0.0.1:22551`。若工位使用其他轉送埠，請把 `--port` 放在子指令前。
 
 ```bash
-uart-client --host 127.0.0.1 --port 18082 status
+uart-client --host 127.0.0.1 --port 22552 status
 ```
 
 `--host` 同樣放在子指令前。TCP 介面供受信任的本機及 SSH 轉送使用，能連到該埠的程序即可執行 UART 指令。
@@ -335,7 +335,7 @@ COM 實機測試請在 Win11 的 `src/gateway` 目錄執行。請確認 IPCam �
 
 ```powershell
 go test -tags hardware -run '^TestHardwareSmoke$' -count=1 -v -args -ports COM3,COM4
-go test -tags hardware -run '^TestHardwareSmoke$' -count=1 -v -args -ports COM4 -tcp-port 18082 -interrupt -test-cwd -test-terminal
+go test -tags hardware -run '^TestHardwareSmoke$' -count=1 -v -args -ports COM4 -tcp-port 22552 -interrupt -test-cwd -test-terminal
 ```
 
 每輪紀錄放在 `src/gateway/logs/hardware-COMx-*/uart.ndjson`。選用 `-test-terminal` 時，測試等待 IPCam 的 ` # ` 提示符，並驗證回到原始工作目錄。

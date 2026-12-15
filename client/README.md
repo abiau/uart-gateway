@@ -9,7 +9,7 @@
 
 `status` 應顯示 `uart=open` 和目前使用的 COM 埠。執行 `exec` 前請確認設備已登入 Shell。若只想即時觀察，可另開一個終端執行 `./uart-client-linux-amd64 monitor`。要手動操作設備，可執行 `./uart-client-linux-amd64 terminal`，按 `Ctrl+]` 離開。
 
-若 d3s1 出現 `connection refused`，可用 `ss -ltn sport = :18081` 查看監聽狀態。若 Windows 選單顯示 SSH 轉送失敗，按 `R` 重試。若 `status` 顯示 `shell=uncertain`，先查 `last_execution`。若剛離開 `terminal`，在確認設備已登入且前景命令已結束後，執行 `./uart-client-linux-amd64 terminal --shell-ready`。
+若 d3s1 出現 `connection refused`，可用 `ss -ltn sport = :22551` 查看監聽狀態。若 Windows 選單顯示 SSH 轉送失敗，按 `R` 重試。若 `status` 顯示 `shell=uncertain`，先查 `last_execution`。若剛離開 `terminal`，在確認設備已登入且前景命令已結束後，執行 `./uart-client-linux-amd64 terminal --shell-ready`。
 
 ## 交給 AI Agent 使用
 

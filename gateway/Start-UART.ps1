@@ -126,7 +126,7 @@ function Start-SSHForward {
 $gatewayProcess = $null
 $sshConnection = $null
 $sshRetries = 0
-$gatewayPort = 18081
+$gatewayPort = 22551
 $serverPath = Join-Path $PSScriptRoot 'uart-server.exe'
 $clientPath = Join-Path $PSScriptRoot 'uart-client.exe'
 

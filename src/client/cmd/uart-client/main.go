@@ -33,7 +33,7 @@ func number(m message, k string) float64 { n, _ := m[k].(float64); return n }
 const (
 	maxFrame          = 2 * 1024 * 1024
 	defaultHost       = "127.0.0.1"
-	defaultPort       = "18081"
+	defaultPort       = "22551"
 	defaultTimeout    = 10
 	minTimeout        = 0.1
 	maxTimeout        = 300

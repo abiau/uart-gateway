@@ -20,7 +20,7 @@ import (
 
 const (
 	defaultHost = "127.0.0.1"
-	defaultPort = 18081
+	defaultPort = 22551
 	maxCommand  = 4096
 	maxOutput   = 1 << 20
 	maxFrame    = 2 << 20
